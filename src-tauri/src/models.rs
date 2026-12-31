@@ -140,6 +140,8 @@ pub struct AppConfig {
     pub cinematic_multi_line: bool,
     #[serde(default = "default_auto")]
     pub visualizer_style: String,
+    #[serde(default)]
+    pub glass_backdrop: bool,
     #[serde(default = "default_auto")]
     pub word_highlight_override: String,
     #[serde(default = "default_one")]
@@ -175,6 +177,7 @@ impl Default for AppConfig {
             show_spinning_vinyl: true,
             cinematic_multi_line: true,
             visualizer_style: "auto".to_string(),
+            glass_backdrop: false,
             word_highlight_override: "auto".to_string(),
             particle_density: 1.0,
             font_family_override: String::new(),

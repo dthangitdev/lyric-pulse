@@ -48,7 +48,7 @@ export interface AudioMetrics {
 
 export type PlacementMode = 'desktopLayer' | 'alwaysOnTop';
 export type OverlayAnchor = 'bottomCenter' | 'center' | 'topCenter' | 'bottomLeft' | 'custom';
-export type VisualizerStyle = 'auto' | 'bars' | 'silk' | 'off';
+export type VisualizerStyle = 'auto' | 'bars' | 'silk' | 'halo' | 'off';
 export type WordHighlightOverride = 'auto' | 'karaoke' | 'pop' | 'glow' | 'underline';
 
 export interface MonitorInfo {
@@ -81,6 +81,7 @@ export interface AppConfig {
   showSpinningVinyl: boolean;
   cinematicMultiLine: boolean;
   visualizerStyle: VisualizerStyle | string;
+  glassBackdrop: boolean;
   wordHighlightOverride: WordHighlightOverride | string;
   particleDensity: number;
   fontFamilyOverride: string;

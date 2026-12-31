@@ -324,9 +324,10 @@ fn save_theme_presets(
     let payload = {
         let mut guard = state.inner.lock().map_err(|e| e.to_string())?;
         save_presets(&guard.data_dir, &presets)?;
-        guard.presets = presets;
+        guard.presets = presets.clone();
         guard.snapshot_payload()
     };
+    refresh_tray_menu(&app, &presets);
     emit_full_state(&app, &payload);
     Ok(payload)
 }
@@ -336,13 +337,14 @@ fn reset_theme_presets(
     app: AppHandle,
     state: State<'_, Arc<SharedState>>,
 ) -> Result<FullStatePayload, String> {
-    let payload = {
+    let (payload, defaults) = {
         let mut guard = state.inner.lock().map_err(|e| e.to_string())?;
         let defaults = default_presets();
         save_presets(&guard.data_dir, &defaults)?;
-        guard.presets = defaults;
-        guard.snapshot_payload()
+        guard.presets = defaults.clone();
+        (guard.snapshot_payload(), defaults)
     };
+    refresh_tray_menu(&app, &defaults);
     emit_full_state(&app, &payload);
     Ok(payload)
 }
@@ -512,7 +514,10 @@ fn adjust_offset_delta(app: &AppHandle, shared: &Arc<SharedState>, delta_ms: i64
     emit_full_state(app, &payload);
 }
 
-fn setup_tray(app: &AppHandle, shared: Arc<SharedState>) -> tauri::Result<()> {
+fn build_tray_menu(
+    app: &AppHandle,
+    presets: &[ThemePreset],
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let open_item = MenuItemBuilder::with_id("open_control", "Mở Control Center").build(app)?;
     let toggle_vis =
         MenuItemBuilder::with_id("toggle_vis", "Hiện / Ẩn Overlay  (Ctrl+Shift+H)").build(app)?;
@@ -533,23 +538,15 @@ fn setup_tray(app: &AppHandle, shared: Arc<SharedState>) -> tauri::Result<()> {
         .build()?;
 
     let p_auto = MenuItemBuilder::with_id("preset:auto", "Auto (Genre-Aware)").build(app)?;
-    let p_rap = MenuItemBuilder::with_id("preset:rap-hiphop", "Rap / Hip-Hop").build(app)?;
-    let p_ballad = MenuItemBuilder::with_id("preset:ballad-love", "Ballad / Nhạc tình").build(app)?;
-    let p_edm = MenuItemBuilder::with_id("preset:edm-electronic", "EDM / Electronic").build(app)?;
-    let p_chill = MenuItemBuilder::with_id("preset:chill-lofi", "Chill / Lo-fi / R&B").build(app)?;
-    let p_rock = MenuItemBuilder::with_id("preset:rock-metal", "Rock / Indie / Metal").build(app)?;
-    let p_vpop =
-        MenuItemBuilder::with_id("preset:vpop-acoustic", "V-Pop / Pop / Acoustic").build(app)?;
-    let preset_sub = SubmenuBuilder::new(app, "Đổi Preset nhanh")
+    let mut preset_builder = SubmenuBuilder::new(app, "Đổi Preset nhanh")
         .item(&p_auto)
-        .separator()
-        .item(&p_rap)
-        .item(&p_ballad)
-        .item(&p_edm)
-        .item(&p_chill)
-        .item(&p_rock)
-        .item(&p_vpop)
-        .build()?;
+        .separator();
+    for preset in presets {
+        let item = MenuItemBuilder::with_id(format!("preset:{}", preset.id), &preset.name)
+            .build(app)?;
+        preset_builder = preset_builder.item(&item);
+    }
+    let preset_sub = preset_builder.build()?;
 
     let off_m500 = MenuItemBuilder::with_id("offset:-500", "Sớm hơn -500 ms").build(app)?;
     let off_m100 = MenuItemBuilder::with_id("offset:-100", "Sớm hơn -100 ms").build(app)?;
@@ -566,7 +563,7 @@ fn setup_tray(app: &AppHandle, shared: Arc<SharedState>) -> tauri::Result<()> {
 
     let quit_item = MenuItemBuilder::with_id("quit", "Thoát LyricPulse").build(app)?;
 
-    let menu = MenuBuilder::new(app)
+    MenuBuilder::new(app)
         .item(&open_item)
         .separator()
         .item(&toggle_vis)
@@ -577,7 +574,24 @@ fn setup_tray(app: &AppHandle, shared: Arc<SharedState>) -> tauri::Result<()> {
         .item(&offset_sub)
         .separator()
         .item(&quit_item)
-        .build()?;
+        .build()
+}
+
+fn refresh_tray_menu(app: &AppHandle, presets: &[ThemePreset]) {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Ok(menu) = build_tray_menu(app, presets) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn setup_tray(app: &AppHandle, shared: Arc<SharedState>) -> tauri::Result<()> {
+    let initial_presets = shared
+        .inner
+        .lock()
+        .map(|g| g.presets.clone())
+        .unwrap_or_else(|_| default_presets());
+    let menu = build_tray_menu(app, &initial_presets)?;
 
     let tray_icon = Image::from_bytes(include_bytes!("../icons/tray.png"))
         .or_else(|_| Image::from_bytes(include_bytes!("../icons/32x32.png")))?;

@@ -157,7 +157,173 @@ fn to_candidate(
     }
 }
 
-/// Fetches ranked lyric candidates from LRCLIB using parallel queries for low latency.
+#[derive(Debug, Deserialize)]
+struct NeSearchResp {
+    result: Option<NeSearchResult>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NeSearchResult {
+    songs: Option<Vec<NeSong>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NeSong {
+    id: i64,
+    name: Option<String>,
+    duration: Option<i64>,
+    artists: Option<Vec<NeArtist>>,
+    album: Option<NeAlbum>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NeArtist {
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NeAlbum {
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NeLyricResp {
+    lrc: Option<NeLyricBody>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NeLyricBody {
+    lyric: Option<String>,
+}
+
+/// Secondary fallback lyric lookup via NetEase Cloud Music (great V-Pop / C-Pop / K-Pop / Remix coverage).
+/// Only called when LRCLIB returns no synced lyrics.
+async fn fetch_netease_fallback(
+    clean_title: &str,
+    clean_artist: &str,
+    duration_ms: i64,
+) -> Vec<LyricCandidate> {
+    if clean_title.trim().is_empty() {
+        return Vec::new();
+    }
+    let client = http_client();
+    let query = if clean_artist.trim().is_empty() {
+        clean_title.to_string()
+    } else {
+        format!("{} {}", clean_title, clean_artist)
+    };
+    let search_url = format!(
+        "https://music.163.com/api/search/get/web?s={}&type=1&limit=5",
+        urlencoding::encode(&query)
+    );
+
+    let songs = match client
+        .get(&search_url)
+        .header("Referer", "https://music.163.com/")
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => resp
+            .json::<NeSearchResp>()
+            .await
+            .ok()
+            .and_then(|r| r.result)
+            .and_then(|r| r.songs)
+            .unwrap_or_default(),
+        _ => return Vec::new(),
+    };
+
+    if songs.is_empty() {
+        return Vec::new();
+    }
+
+    // Score search hits first and pick top 3 to fetch lyrics in parallel
+    let mut scored_songs: Vec<(f64, NeSong, String, String, String, Option<f64>)> = songs
+        .into_iter()
+        .map(|s| {
+            let track_name = s.name.clone().unwrap_or_default();
+            let artist_name = s
+                .artists
+                .as_ref()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|a| a.name.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let album_name = s
+                .album
+                .as_ref()
+                .and_then(|a| a.name.clone())
+                .unwrap_or_default();
+            let dur_sec = s.duration.map(|d| d as f64 / 1000.0);
+            let sc = score_candidate(
+                &track_name,
+                &artist_name,
+                dur_sec,
+                true,
+                clean_title,
+                clean_artist,
+                duration_ms,
+            );
+            (sc, s, track_name, artist_name, album_name, dur_sec)
+        })
+        .filter(|(sc, _, _, _, _, _)| {
+            clean_artist.is_empty() || clean_title.is_empty() || *sc >= 30.0
+        })
+        .collect();
+
+    scored_songs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored_songs.truncate(3);
+
+    let mut out = Vec::new();
+    for (base_score, song, track_name, artist_name, album_name, dur_sec) in scored_songs {
+        let lyr_url = format!(
+            "https://music.163.com/api/song/lyric?id={}&lv=1&tv=-1",
+            song.id
+        );
+        if let Ok(resp) = client
+            .get(&lyr_url)
+            .header("Referer", "https://music.163.com/")
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(parsed) = resp.json::<NeLyricResp>().await {
+                    if let Some(raw_lrc) = parsed
+                        .lrc
+                        .and_then(|b| b.lyric)
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        let has_timestamps = raw_lrc.contains('[') && raw_lrc.contains(':');
+                        let (synced_lyrics, plain_lyrics, final_score) = if has_timestamps {
+                            (Some(raw_lrc), None, base_score - 2.0)
+                        } else {
+                            (None, Some(raw_lrc), (base_score - 32.0).max(12.0))
+                        };
+                        out.push(LyricCandidate {
+                            id: format!("netease:{}", song.id),
+                            track_name,
+                            artist_name,
+                            album_name,
+                            duration_sec: dur_sec,
+                            synced_lyrics,
+                            plain_lyrics,
+                            instrumental: false,
+                            score: final_score,
+                            source: "netease".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Fetches ranked lyric candidates from LRCLIB using parallel queries for low latency,
+/// with automatic NetEase Cloud Music fallback when LRCLIB has no synced lyrics.
 pub async fn fetch_lrclib_candidates(
     clean_title: &str,
     clean_artist: &str,
@@ -281,6 +447,17 @@ pub async fn fetch_lrclib_candidates(
     // Filter out clearly wrong-artist matches when we have both artist and title
     if !clean_artist.is_empty() && !clean_title.is_empty() {
         results.retain(|c| c.score >= 30.0);
+    }
+
+    // Secondary fallback: if LRCLIB found no synced lyrics, query NetEase Cloud Music
+    let has_synced = results.iter().any(|c| c.synced_lyrics.is_some());
+    if !has_synced && !clean_title.is_empty() {
+        let fallback = fetch_netease_fallback(clean_title, clean_artist, duration_ms).await;
+        for cand in fallback {
+            if seen_ids.insert(cand.id.clone()) {
+                results.push(cand);
+            }
+        }
     }
 
     results.sort_by(|a, b| {

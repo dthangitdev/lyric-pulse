@@ -51,6 +51,7 @@ export class OverlayVfxCanvas {
   private specBars: number[] = new Array(BAR_COUNT).fill(0);
   private peakCaps: number[] = new Array(BAR_COUNT).fill(0);
   private peakHold: number[] = new Array(BAR_COUNT).fill(0);
+  private haloBars: number[] = new Array(48).fill(0);
   private wavePhase = 0;
   private lastShockwaveMs = 0;
   private lastFrameMs = performance.now();
@@ -397,7 +398,10 @@ export class OverlayVfxCanvas {
     // 4. Genre-Specific or User-Selected Audio Visualizer
     const isEnergetic = style === 'pulse' || style === 'slam' || style === 'impact';
     const visMode =
-      visualizerStyle === 'bars' || visualizerStyle === 'silk' || visualizerStyle === 'off'
+      visualizerStyle === 'bars' ||
+      visualizerStyle === 'silk' ||
+      visualizerStyle === 'halo' ||
+      visualizerStyle === 'off'
         ? visualizerStyle
         : isEnergetic
           ? 'bars'
@@ -425,6 +429,19 @@ export class OverlayVfxCanvas {
         bass,
         mid,
         high,
+        dt,
+        interludeBoost,
+      );
+    } else if (visMode === 'halo') {
+      this.drawCircularHalo(
+        ctx,
+        cx,
+        cy,
+        preset,
+        bass,
+        mid,
+        high,
+        nowMs,
         dt,
         interludeBoost,
       );
@@ -697,6 +714,82 @@ export class OverlayVfxCanvas {
       }
       ctx.strokeStyle = grad;
       ctx.lineWidth = layer.lineWidth;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Circular Halo / Sci-Fi Orbit Ring Visualizer behind the lyrics.
+   * Uses fast 2-pass strokes with zero shadowBlur for silky 60fps performance.
+   */
+  private drawCircularHalo(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    preset: ThemePreset,
+    bass: number,
+    mid: number,
+    high: number,
+    nowMs: number,
+    dt: number,
+    interludeBoost: number,
+  ) {
+    const count = this.haloBars.length;
+    const baseR = Math.min(this.height * 0.34, 112) * (1 + bass * 0.09 + interludeBoost * 0.06);
+    const maxSpike = 32 * (1 + interludeBoost * 0.25);
+    const t = nowMs * 0.0022;
+    this.wavePhase += dt * (0.45 + bass * 0.9);
+
+    ctx.save();
+    // Subtle inner luminous orbit ring (2-pass soft halo + crisp core)
+    ctx.beginPath();
+    ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+    ctx.strokeStyle = this.withAlpha(preset.accentColor, 0.16 + bass * 0.14);
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+    ctx.strokeStyle = this.withAlpha(preset.accentColor, 0.42 + bass * 0.22);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Symmetrical mirrored radial spectrum spikes around the orbit ring
+    ctx.lineCap = 'round';
+    const half = count / 2;
+    for (let i = 0; i < count; i++) {
+      const mirrorIdx = i < half ? i : count - 1 - i;
+      const norm = mirrorIdx / (half - 1);
+      const bandVal =
+        norm < 0.33
+          ? bass
+          : norm < 0.68
+            ? bass * 0.35 + mid * 0.65
+            : mid * 0.3 + high * 0.7;
+      const wave = 0.62 + 0.38 * Math.sin(t * 2.4 + mirrorIdx * 0.55);
+      const target = Math.min(1, bandVal * wave * (1.12 - norm * 0.28));
+      const smooth = target > this.haloBars[i] ? 0.5 : 0.2;
+      this.haloBars[i] = this.haloBars[i] * (1 - smooth) + target * smooth;
+
+      const spike = 3 + this.haloBars[i] * maxSpike;
+      const angle = (Math.PI * 2 * i) / count - Math.PI * 0.5 + this.wavePhase * 0.18;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      const x0 = cx + cosA * (baseR + 3);
+      const y0 = cy + sinA * (baseR + 3);
+      const x1 = cx + cosA * (baseR + 3 + spike);
+      const y1 = cy + sinA * (baseR + 3 + spike);
+
+      const alpha = Math.min(0.82, 0.24 + this.haloBars[i] * 0.65);
+      ctx.strokeStyle = this.withAlpha(
+        this.haloBars[i] > 0.65 ? '#ffffff' : preset.accentColor,
+        alpha,
+      );
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
       ctx.stroke();
     }
     ctx.restore();

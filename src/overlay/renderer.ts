@@ -195,9 +195,10 @@ export class OverlayRenderer {
     };
     this.activePreset = preset;
 
-    // Reposition mode frame & Cinematic 3-line mode
+    // Reposition mode frame, Cinematic 3-line mode & Adaptive Glass Pill backdrop
     this.stageEl.classList.toggle('reposition-mode', !state.config.clickThrough);
     this.shellEl.classList.toggle('cinematic-mode', Boolean(state.config.cinematicMultiLine));
+    this.shellEl.classList.toggle('glass-pill', Boolean(state.config.glassBackdrop));
 
     // Apply CSS variables from effective Theme Preset + user config
     const rootStyle = document.documentElement.style;

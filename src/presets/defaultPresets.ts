@@ -20,6 +20,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   showSpinningVinyl: true,
   cinematicMultiLine: true,
   visualizerStyle: 'auto',
+  glassBackdrop: false,
   wordHighlightOverride: 'auto',
   particleDensity: 1.0,
   fontFamilyOverride: '',

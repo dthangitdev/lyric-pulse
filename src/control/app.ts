@@ -95,6 +95,32 @@ export class ControlApp {
     const s = this.state;
     const cfg = s.config;
 
+    // Preserve active text input / textarea value, focus, and cursor position across live state updates
+    let savedFocus: {
+      id: string;
+      value: string;
+      start: number | null;
+      end: number | null;
+      scrollTop: number;
+    } | null = null;
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      this.root.contains(activeEl) &&
+      activeEl.id &&
+      (activeEl instanceof HTMLTextAreaElement ||
+        (activeEl instanceof HTMLInputElement &&
+          (activeEl.type === 'text' || activeEl.type === 'password' || activeEl.type === 'search' || !activeEl.type)))
+    ) {
+      savedFocus = {
+        id: activeEl.id,
+        value: activeEl.value,
+        start: activeEl.selectionStart,
+        end: activeEl.selectionEnd,
+        scrollTop: activeEl.scrollTop,
+      };
+    }
+
     this.root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -161,6 +187,23 @@ export class ControlApp {
     this.bpmEl = this.root.querySelector('#audio-bpm');
 
     this.bindEvents();
+
+    // Restore focus, typed text & cursor position if user was actively typing
+    if (savedFocus) {
+      const target = this.root.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#${savedFocus.id}`);
+      if (target) {
+        target.value = savedFocus.value;
+        target.focus();
+        if (savedFocus.start !== null && savedFocus.end !== null) {
+          try {
+            target.setSelectionRange(savedFocus.start, savedFocus.end);
+          } catch {
+            // Ignore inputs that don't support selection range
+          }
+        }
+        target.scrollTop = savedFocus.scrollTop;
+      }
+    }
   }
 
   private renderLiveTab(s: FullStatePayload): string {
@@ -429,19 +472,24 @@ export class ControlApp {
               <input id="chk-cinematic-multi" type="checkbox" ${c.cinematicMultiLine ? 'checked' : ''} />
               Cinematic 3 dòng
             </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-glass-backdrop" type="checkbox" ${c.glassBackdrop ? 'checked' : ''} />
+              Nền kính mờ (Glass Pill)
+            </label>
           </div>
         </div>
 
         <div class="setting-row">
           <div>
             <div class="setting-label">Kiểu Visualizer sóng nhạc</div>
-            <div class="setting-desc">Chọn sóng lụa mượt (Silk Wave), cột đỉnh Hi-Fi (Peak Bars) hoặc tự động theo thể loại</div>
+            <div class="setting-desc">Chọn cột đỉnh Hi-Fi (Peak Bars), sóng lụa (Silk Wave), vòng tròn quỹ đạo (Halo) hoặc tự động</div>
           </div>
           <div class="setting-control">
             <div class="segmented">
               <button data-vis-style="auto" class="${visStyle === 'auto' ? 'active' : ''}">Auto</button>
               <button data-vis-style="bars" class="${visStyle === 'bars' ? 'active' : ''}">Peak Bars</button>
               <button data-vis-style="silk" class="${visStyle === 'silk' ? 'active' : ''}">Silk Wave</button>
+              <button data-vis-style="halo" class="${visStyle === 'halo' ? 'active' : ''}">Halo</button>
               <button data-vis-style="off" class="${visStyle === 'off' ? 'active' : ''}">Tắt</button>
             </div>
           </div>
@@ -607,7 +655,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.2.1')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.3.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>
@@ -852,6 +900,14 @@ export class ControlApp {
       void bridge.updateConfig({
         ...this.state.config,
         cinematicMultiLine: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelector<HTMLInputElement>('#chk-glass-backdrop')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        glassBackdrop: (ev.target as HTMLInputElement).checked,
       });
     });
 
