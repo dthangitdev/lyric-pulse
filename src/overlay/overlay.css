@@ -287,6 +287,65 @@ body.browser-preview {
   display: none;
 }
 
+/* Mini Spinning Vinyl Disc */
+.vinyl-disc {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, transparent 28%),
+    repeating-radial-gradient(circle, #181c24 0px, #181c24 2px, #252b38 3px, #181c24 4px);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 0 10px var(--lp-glow-color);
+  animation: vinylSpin 7.5s linear infinite;
+  animation-play-state: paused;
+}
+
+.vinyl-disc.playing {
+  animation-play-state: running;
+}
+
+.vinyl-disc.hidden {
+  display: none;
+}
+
+.vinyl-disc img {
+  display: none;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.vinyl-disc img.has-art {
+  display: block;
+}
+
+.vinyl-hole {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #0b0f17;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+@keyframes vinylSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .genre-tag-pill {
   font-size: 10px;
   font-weight: 700;
@@ -502,6 +561,48 @@ body.browser-preview {
   box-shadow:
     0 0 12px var(--lp-glow-color),
     0 0 24px var(--lp-glow-color);
+}
+
+/* Apple Music 3-Line Cinematic Depth Lines */
+.lyric-prev-line {
+  font-family: var(--lp-font-secondary);
+  font-size: calc(var(--lp-size) * 0.4 * var(--lp-scale));
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: var(--lp-secondary);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+  text-align: var(--lp-align);
+  max-width: 84%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.4;
+  filter: blur(0.6px);
+  min-height: 1.25em;
+  will-change: transform, opacity;
+}
+
+.lyric-prev-line.hidden,
+.lyric-next-line-2.hidden {
+  display: none;
+}
+
+.lyric-next-line-2 {
+  font-family: var(--lp-font-secondary);
+  font-size: calc(var(--lp-size) * 0.34 * var(--lp-scale));
+  font-weight: 400;
+  letter-spacing: 0.015em;
+  color: var(--lp-secondary);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+  text-align: var(--lp-align);
+  max-width: 78%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.34;
+  filter: blur(0.6px);
+  min-height: 1.15em;
+  will-change: transform, opacity;
 }
 
 /* Upcoming Next Line */

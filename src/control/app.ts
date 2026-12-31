@@ -380,7 +380,118 @@ export class ControlApp {
 
   private renderLayoutTab(s: FullStatePayload): string {
     const c = s.config;
+    const visStyle = c.visualizerStyle || 'auto';
+    const wordStyle = c.wordHighlightOverride || 'auto';
+    const density = c.particleDensity ?? 1.0;
+    const fontOv = c.fontFamilyOverride || '';
+    const fontChoices = [
+      { label: 'Auto (Theo Preset)', value: '' },
+      { label: 'Be Vietnam Pro', value: "'Be Vietnam Pro'" },
+      { label: 'Oswald (Rap/Rock)', value: "'Oswald'" },
+      { label: 'Lora (Ballad Serif)', value: "'Lora'" },
+      { label: 'Chakra Petch (EDM)', value: "'Chakra Petch'" },
+      { label: 'Plus Jakarta Sans', value: "'Plus Jakarta Sans'" },
+      { label: 'Playfair Display', value: "'Playfair Display'" },
+    ];
+
     return `
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Hiệu ứng & Thẩm mỹ (VFX Studio)</div>
+            <div class="panel-sub">Tùy biến màu ảnh bìa, đĩa than quay, kiểu hiển thị 3 dòng, Visualizer, chữ chạy & Font mà không cần sửa JSON</div>
+          </div>
+          ${
+            s.albumAccentColor
+              ? `<span class="tag" style="display:inline-flex;align-items:center;gap:6px;">
+                  <span style="width:10px;height:10px;border-radius:50%;background:${this.esc(s.albumAccentColor)};display:inline-block;"></span>
+                  Màu bìa: ${this.esc(s.albumAccentColor)}
+                </span>`
+              : ''
+          }
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Thẩm mỹ theo bài hát & Bố cục Apple Music</div>
+            <div class="setting-desc">Tự pha màu glow/hạt theo ảnh bìa, đĩa than quay theo nhạc và hiển thị 3–4 dòng có chiều sâu</div>
+          </div>
+          <div class="setting-control" style="flex-wrap:wrap;gap:12px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-adaptive-color" type="checkbox" ${c.adaptiveAlbumColor ? 'checked' : ''} />
+              Màu theo ảnh bìa
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-spinning-vinyl" type="checkbox" ${c.showSpinningVinyl ? 'checked' : ''} />
+              Đĩa than quay
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-cinematic-multi" type="checkbox" ${c.cinematicMultiLine ? 'checked' : ''} />
+              Cinematic 3 dòng
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Kiểu Visualizer sóng nhạc</div>
+            <div class="setting-desc">Chọn sóng lụa mượt (Silk Wave), cột đỉnh Hi-Fi (Peak Bars) hoặc tự động theo thể loại</div>
+          </div>
+          <div class="setting-control">
+            <div class="segmented">
+              <button data-vis-style="auto" class="${visStyle === 'auto' ? 'active' : ''}">Auto</button>
+              <button data-vis-style="bars" class="${visStyle === 'bars' ? 'active' : ''}">Peak Bars</button>
+              <button data-vis-style="silk" class="${visStyle === 'silk' ? 'active' : ''}">Silk Wave</button>
+              <button data-vis-style="off" class="${visStyle === 'off' ? 'active' : ''}">Tắt</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Kiểu hiệu ứng chữ chạy (Word Highlight)</div>
+            <div class="setting-desc">Liquid Karaoke chảy màu mượt từng chữ, Pop bật mạnh, Glow phát sáng mềm hoặc Underline</div>
+          </div>
+          <div class="setting-control">
+            <div class="segmented">
+              <button data-word-style="auto" class="${wordStyle === 'auto' ? 'active' : ''}">Auto</button>
+              <button data-word-style="karaoke" class="${wordStyle === 'karaoke' ? 'active' : ''}">Liquid</button>
+              <button data-word-style="pop" class="${wordStyle === 'pop' ? 'active' : ''}">Pop</button>
+              <button data-word-style="glow" class="${wordStyle === 'glow' ? 'active' : ''}">Glow</button>
+              <button data-word-style="underline" class="${wordStyle === 'underline' ? 'active' : ''}">Line</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Mật độ hạt VFX (Particle Density)</div>
+            <div class="setting-desc">Điều chỉnh số lượng hạt bắn ra từ chữ đang hát và hạt nền xung quanh</div>
+          </div>
+          <div class="setting-control">
+            <input id="rng-particles" class="slider" type="range" min="0" max="1.6" step="0.1" value="${density}" />
+            <span class="range-val" id="val-particles">${Math.round(density * 100)}%</span>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Chọn nhanh Font tiếng Việt</div>
+            <div class="setting-desc">Đổi font chữ trực tiếp cho toàn bộ overlay</div>
+          </div>
+          <div class="setting-control">
+            <select id="sel-font-override" class="select" style="width:240px;">
+              ${fontChoices
+                .map(
+                  (f) =>
+                    `<option value="${this.esc(f.value)}" ${fontOv === f.value ? 'selected' : ''}>${this.esc(f.label)}</option>`,
+                )
+                .join('')}
+            </select>
+          </div>
+        </div>
+      </section>
+
       <section class="panel">
         <div class="panel-head">
           <div>
@@ -496,7 +607,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.1.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.2.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>
@@ -719,6 +830,59 @@ export class ControlApp {
       });
     });
 
+    // VFX Studio controls
+    this.root.querySelector<HTMLInputElement>('#chk-adaptive-color')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        adaptiveAlbumColor: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelector<HTMLInputElement>('#chk-spinning-vinyl')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        showSpinningVinyl: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelector<HTMLInputElement>('#chk-cinematic-multi')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        cinematicMultiLine: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-vis-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.state) return;
+        void bridge.updateConfig({
+          ...this.state.config,
+          visualizerStyle: btn.dataset.visStyle!,
+        });
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-word-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.state) return;
+        void bridge.updateConfig({
+          ...this.state.config,
+          wordHighlightOverride: btn.dataset.wordStyle!,
+        });
+      });
+    });
+
+    this.root.querySelector<HTMLSelectElement>('#sel-font-override')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        fontFamilyOverride: (ev.target as HTMLSelectElement).value,
+      });
+    });
+
     // Layout & Placement controls
     this.root.querySelectorAll<HTMLButtonElement>('[data-placement]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -744,7 +908,11 @@ export class ControlApp {
       void bridge.refreshMonitors();
     });
 
-    const bindRange = (id: string, valId: string, key: 'scale' | 'opacity' | 'beatReactivity') => {
+    const bindRange = (
+      id: string,
+      valId: string,
+      key: 'scale' | 'opacity' | 'beatReactivity' | 'particleDensity',
+    ) => {
       const el = this.root.querySelector<HTMLInputElement>(id);
       const valEl = this.root.querySelector<HTMLElement>(valId);
       el?.addEventListener('input', () => {
@@ -759,6 +927,7 @@ export class ControlApp {
     bindRange('#rng-scale', '#val-scale', 'scale');
     bindRange('#rng-opacity', '#val-opacity', 'opacity');
     bindRange('#rng-beat', '#val-beat', 'beatReactivity');
+    bindRange('#rng-particles', '#val-particles', 'particleDensity');
 
     this.root.querySelector<HTMLInputElement>('#chk-next-line')?.addEventListener('change', (ev) => {
       if (!this.state) return;

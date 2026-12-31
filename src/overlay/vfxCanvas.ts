@@ -285,6 +285,8 @@ export class OverlayVfxCanvas {
     audio: AudioMetrics,
     reactivity: number,
     interludeBoost = 0,
+    visualizerStyle = 'auto',
+    particleDensity = 1.0,
   ) {
     const dt = Math.min(0.05, Math.max(0.004, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
@@ -292,7 +294,7 @@ export class OverlayVfxCanvas {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
 
-    if (reactivity <= 0.02) {
+    if (reactivity <= 0.02 && visualizerStyle === 'off') {
       this.particles.length = 0;
       this.shockwaves.length = 0;
       this.glitchSlices.length = 0;
@@ -342,7 +344,7 @@ export class OverlayVfxCanvas {
         lineWidth: style === 'pulse' ? 2.2 : 2.8,
       });
 
-      const burst = style === 'slam' ? 6 : 8;
+      const burst = Math.round((style === 'slam' ? 6 : 8) * Math.min(1.6, Math.max(0, particleDensity)));
       for (let i = 0; i < burst; i++) {
         this.pushParticle({
           x: cx + (Math.random() - 0.5) * Math.min(this.width * 0.55, 520),
@@ -360,10 +362,12 @@ export class OverlayVfxCanvas {
       }
     }
 
-    // 3. Continuous ambient particles (capped smoothly)
+    // 3. Continuous ambient particles (scaled by particleDensity)
+    const maxAmbient = Math.round(44 * Math.min(1.6, Math.max(0, particleDensity)));
     if (
-      this.particles.length < 44 &&
-      Math.random() < (style === 'bloom' || style === 'drift' ? 0.22 : 0.12)
+      particleDensity > 0.02 &&
+      this.particles.length < maxAmbient &&
+      Math.random() < (style === 'bloom' || style === 'drift' ? 0.22 : 0.12) * Math.min(1.5, particleDensity)
     ) {
       const kind: Particle['kind'] =
         style === 'bloom'
@@ -390,9 +394,16 @@ export class OverlayVfxCanvas {
       });
     }
 
-    // 4. Genre-Specific Audio Visualizer
+    // 4. Genre-Specific or User-Selected Audio Visualizer
     const isEnergetic = style === 'pulse' || style === 'slam' || style === 'impact';
-    if (isEnergetic) {
+    const visMode =
+      visualizerStyle === 'bars' || visualizerStyle === 'silk' || visualizerStyle === 'off'
+        ? visualizerStyle
+        : isEnergetic
+          ? 'bars'
+          : 'silk';
+
+    if (visMode === 'bars') {
       this.drawHiFiPeakBars(
         ctx,
         cx,
@@ -405,7 +416,7 @@ export class OverlayVfxCanvas {
         dt,
         interludeBoost,
       );
-    } else {
+    } else if (visMode === 'silk') {
       this.drawSilkWave(
         ctx,
         cx,

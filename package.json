@@ -1,6 +1,6 @@
 {
   "name": "lyric-pulse",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Desktop Genre-Aware Kinetic Lyric Overlay for Windows",
   "type": "module",
   "scripts": {

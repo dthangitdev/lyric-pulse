@@ -1,5 +1,9 @@
 use crate::metadata::clean_track_metadata;
 use crate::models::TrackSnapshot;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use image::imageops::FilterType;
+use image::ImageFormat;
+use std::io::Cursor;
 
 #[derive(Debug, Clone)]
 pub struct RawMediaSnapshot {
@@ -47,6 +51,85 @@ pub fn poll_current_media() -> Option<RawMediaSnapshot> {
     }
 }
 
+/// Fetches the current session's album art thumbnail (resized PNG data URI) and extracts
+/// a vibrant, readable adaptive accent hex color (`#RRGGBB`) for the overlay.
+pub fn fetch_current_album_visuals() -> Option<(String, String)> {
+    #[cfg(target_os = "windows")]
+    {
+        let raw_bytes = winrt_impl::fetch_gsmtc_thumbnail_bytes()?;
+        extract_album_visuals(&raw_bytes)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// Decodes raw thumbnail bytes, resizes to a lightweight 72x72 PNG data URI,
+/// and computes a luminous vibrant accent hex color suitable for dark Live Wallpapers.
+pub fn extract_album_visuals(raw_bytes: &[u8]) -> Option<(String, String)> {
+    let img = image::load_from_memory(raw_bytes).ok()?;
+    let small = img.resize_to_fill(72, 72, FilterType::Triangle);
+    let rgb = small.to_rgb8();
+
+    let mut sum_r = 0.0f64;
+    let mut sum_g = 0.0f64;
+    let mut sum_b = 0.0f64;
+    let mut weight_total = 0.0f64;
+
+    for pixel in rgb.pixels() {
+        let r = pixel[0] as f64 / 255.0;
+        let g = pixel[1] as f64 / 255.0;
+        let b = pixel[2] as f64 / 255.0;
+        let max_c = r.max(g).max(b);
+        let min_c = r.min(g).min(b);
+        let delta = max_c - min_c;
+        let sat = if max_c > 0.001 { delta / max_c } else { 0.0 };
+        let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+        // Skip near-black shadows and blown-out white pixels
+        if lum < 0.14 || lum > 0.94 {
+            continue;
+        }
+        // Favor saturated, colorful pixels from the album artwork
+        let w = (sat * sat * 4.0 + 0.12) * (1.0 - (lum - 0.55).abs());
+        sum_r += r * w;
+        sum_g += g * w;
+        sum_b += b * w;
+        weight_total += w;
+    }
+
+    let accent_hex = if weight_total > 0.01 {
+        let mut r = sum_r / weight_total;
+        let mut g = sum_g / weight_total;
+        let mut b = sum_b / weight_total;
+
+        // Gently lift luminance so the accent color is always luminous and legible on dark desktops
+        let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        if lum < 0.58 && lum > 0.01 {
+            let boost = (0.64 / lum).min(1.85);
+            r = (r * boost).min(1.0);
+            g = (g * boost).min(1.0);
+            b = (b * boost).min(1.0);
+        }
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b * 255.0).round() as u8
+        )
+    } else {
+        "#FBBF24".to_string()
+    };
+
+    let mut png_bytes = Vec::new();
+    let mut cursor = Cursor::new(&mut png_bytes);
+    small.write_to(&mut cursor, ImageFormat::Png).ok()?;
+    let data_url = format!("data:image/png;base64,{}", BASE64.encode(&png_bytes));
+
+    Some((data_url, accent_hex))
+}
+
 #[cfg(target_os = "windows")]
 mod winrt_impl {
     use super::RawMediaSnapshot;
@@ -57,6 +140,7 @@ mod winrt_impl {
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     };
+    use windows::Storage::Streams::DataReader;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
     // Windows FILETIME / WinRT DateTime epoch offset from Unix epoch (1601-01-01 to 1970-01-01 in 100ns ticks)
@@ -187,5 +271,23 @@ mod winrt_impl {
             duration_ms,
             updated_at_ms,
         })
+    }
+
+    pub fn fetch_gsmtc_thumbnail_bytes() -> Option<Vec<u8>> {
+        let mgr = ensure_manager()?;
+        let session = pick_best_session(&mgr)?;
+        let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+        let thumb_ref = props.Thumbnail().ok()?;
+        let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+        let size = stream.Size().ok()?;
+        if size == 0 || size > 8 * 1024 * 1024 {
+            return None;
+        }
+        let size_u32 = size as u32;
+        let reader = DataReader::CreateDataReader(&stream).ok()?;
+        reader.LoadAsync(size_u32).ok()?.get().ok()?;
+        let mut buf = vec![0u8; size_u32 as usize];
+        reader.ReadBytes(&mut buf).ok()?;
+        Some(buf)
     }
 }

@@ -48,6 +48,8 @@ export interface AudioMetrics {
 
 export type PlacementMode = 'desktopLayer' | 'alwaysOnTop';
 export type OverlayAnchor = 'bottomCenter' | 'center' | 'topCenter' | 'bottomLeft' | 'custom';
+export type VisualizerStyle = 'auto' | 'bars' | 'silk' | 'off';
+export type WordHighlightOverride = 'auto' | 'karaoke' | 'pop' | 'glow' | 'underline';
 
 export interface MonitorInfo {
   index: number;
@@ -75,6 +77,13 @@ export interface AppConfig {
   monitorIndex: number;
   lastfmApiKey: string;
   updateRepo: string;
+  adaptiveAlbumColor: boolean;
+  showSpinningVinyl: boolean;
+  cinematicMultiLine: boolean;
+  visualizerStyle: VisualizerStyle | string;
+  wordHighlightOverride: WordHighlightOverride | string;
+  particleDensity: number;
+  fontFamilyOverride: string;
   demoMode: boolean;
   overlayX: number | null;
   overlayY: number | null;
@@ -127,6 +136,8 @@ export interface FullStatePayload {
   monitors: MonitorInfo[];
   lyricsLoading: boolean;
   statusMessage: string;
+  albumArtDataUrl: string | null;
+  albumAccentColor: string | null;
 }
 
 export interface LyricWord {

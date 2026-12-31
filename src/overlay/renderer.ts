@@ -18,11 +18,15 @@ export class OverlayRenderer {
   private shellEl!: HTMLElement;
   private ghostLineEl!: HTMLElement;
   private microBarEl!: HTMLElement;
+  private vinylDiscEl!: HTMLElement;
+  private vinylArtEl!: HTMLImageElement;
   private genreTagEl!: HTMLElement;
   private trackLabelEl!: HTMLElement;
   private beatBars!: HTMLElement[];
+  private prevLineEl!: HTMLElement;
   private currentLineEl!: HTMLElement;
   private nextLineEl!: HTMLElement;
+  private nextLine2El!: HTMLElement;
   private vfx!: OverlayVfxCanvas;
 
   private state: FullStatePayload | null = null;
@@ -93,6 +97,10 @@ export class OverlayRenderer {
           <div class="lyric-ghost-line" id="lyric-ghost-line" aria-hidden="true"></div>
 
           <div class="track-micro-bar" id="track-micro-bar">
+            <span class="vinyl-disc" id="vinyl-disc" aria-hidden="true">
+              <img id="vinyl-art" alt="" />
+              <span class="vinyl-hole"></span>
+            </span>
             <span class="genre-tag-pill" id="genre-tag">POP</span>
             <span class="micro-sep">•</span>
             <span id="track-label">LyricPulse</span>
@@ -101,11 +109,14 @@ export class OverlayRenderer {
             </span>
           </div>
 
+          <div class="lyric-prev-line" id="lyric-prev-line" aria-hidden="true"></div>
+
           <div class="lyric-current-wrap">
             <div class="lyric-current-line" id="lyric-current-line"></div>
           </div>
 
           <div class="lyric-next-line" id="lyric-next-line"></div>
+          <div class="lyric-next-line-2" id="lyric-next-line-2" aria-hidden="true"></div>
         </div>
       </div>
     `;
@@ -114,11 +125,15 @@ export class OverlayRenderer {
     this.shellEl = this.root.querySelector('#lyric-shell')!;
     this.ghostLineEl = this.root.querySelector('#lyric-ghost-line')!;
     this.microBarEl = this.root.querySelector('#track-micro-bar')!;
+    this.vinylDiscEl = this.root.querySelector('#vinyl-disc')!;
+    this.vinylArtEl = this.root.querySelector('#vinyl-art')!;
     this.genreTagEl = this.root.querySelector('#genre-tag')!;
     this.trackLabelEl = this.root.querySelector('#track-label')!;
     this.beatBars = Array.from(this.root.querySelectorAll('#beat-bars span'));
+    this.prevLineEl = this.root.querySelector('#lyric-prev-line')!;
     this.currentLineEl = this.root.querySelector('#lyric-current-line')!;
     this.nextLineEl = this.root.querySelector('#lyric-next-line')!;
+    this.nextLine2El = this.root.querySelector('#lyric-next-line-2')!;
     this.vfx = new OverlayVfxCanvas(this.root.querySelector('#vfx-canvas')!);
 
     // Dragging in interactive reposition mode
@@ -151,16 +166,40 @@ export class OverlayRenderer {
 
   public applyState(state: FullStatePayload) {
     this.state = state;
-    const preset =
+    const basePreset =
       state.presets.find((p) => p.id === state.activePresetId) ||
       state.presets[0] ||
       DEFAULT_PRESETS[5];
+
+    // Build effective preset applying Adaptive Album Color & VFX Studio overrides
+    const adaptiveHex =
+      state.config.adaptiveAlbumColor && state.albumAccentColor ? state.albumAccentColor : null;
+    const effectiveAccent = adaptiveHex || basePreset.accentColor;
+    const effectiveGlow = adaptiveHex
+      ? this.hexToRgba(adaptiveHex, 0.56)
+      : basePreset.glowColor;
+    const effectiveFont = state.config.fontFamilyOverride?.trim()
+      ? `${state.config.fontFamilyOverride}, 'Be Vietnam Pro', 'Segoe UI', sans-serif`
+      : basePreset.fontFamily;
+    const effectiveHighlight =
+      state.config.wordHighlightOverride && state.config.wordHighlightOverride !== 'auto'
+        ? state.config.wordHighlightOverride
+        : basePreset.wordHighlightMode || 'karaoke';
+
+    const preset: ThemePreset = {
+      ...basePreset,
+      fontFamily: effectiveFont,
+      accentColor: effectiveAccent,
+      glowColor: effectiveGlow,
+      wordHighlightMode: effectiveHighlight,
+    };
     this.activePreset = preset;
 
-    // Reposition mode frame
+    // Reposition mode frame & Cinematic 3-line mode
     this.stageEl.classList.toggle('reposition-mode', !state.config.clickThrough);
+    this.shellEl.classList.toggle('cinematic-mode', Boolean(state.config.cinematicMultiLine));
 
-    // Apply CSS variables from JSON Theme Preset + user config
+    // Apply CSS variables from effective Theme Preset + user config
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty('--lp-font', preset.fontFamily);
     rootStyle.setProperty('--lp-font-secondary', preset.secondaryFontFamily);
@@ -187,11 +226,26 @@ export class OverlayRenderer {
 
     // Word highlight mode class
     this.currentLineEl.classList.remove('mode-pop', 'mode-glow', 'mode-karaoke', 'mode-underline');
-    this.currentLineEl.classList.add(`mode-${preset.wordHighlightMode || 'karaoke'}`);
+    this.currentLineEl.classList.add(`mode-${effectiveHighlight}`);
 
-    // Track badge visibility
+    // Track badge, Spinning Vinyl & Multi-Line visibility
     this.microBarEl.classList.toggle('hidden', !state.config.showTrackBadge || !state.track);
-    this.nextLineEl.classList.toggle('hidden', !state.config.showUpcomingLine);
+    this.vinylDiscEl.classList.toggle('hidden', !state.config.showSpinningVinyl);
+    this.vinylDiscEl.classList.toggle('playing', Boolean(state.track?.isPlaying));
+    if (state.albumArtDataUrl) {
+      if (this.vinylArtEl.src !== state.albumArtDataUrl) {
+        this.vinylArtEl.src = state.albumArtDataUrl;
+      }
+      this.vinylArtEl.classList.add('has-art');
+    } else {
+      this.vinylArtEl.removeAttribute('src');
+      this.vinylArtEl.classList.remove('has-art');
+    }
+
+    const showCinematic = Boolean(state.config.cinematicMultiLine);
+    this.prevLineEl.classList.toggle('hidden', !showCinematic);
+    this.nextLineEl.classList.toggle('hidden', !state.config.showUpcomingLine && !showCinematic);
+    this.nextLine2El.classList.toggle('hidden', !showCinematic);
 
     if (state.track) {
       const artistPart = state.track.cleanArtist ? `${state.track.cleanArtist} — ` : '';
@@ -226,7 +280,12 @@ export class OverlayRenderer {
     if (this.lastPresetId && this.lastPresetId !== preset.id && this.activeLineIndex >= 0) {
       const line = this.parsedLyrics.lines[this.activeLineIndex];
       if (line) {
-        this.renderActiveLine(line, this.parsedLyrics.lines[this.activeLineIndex + 1] || null);
+        this.renderActiveLine(
+          line,
+          this.parsedLyrics.lines[this.activeLineIndex + 1] || null,
+          this.parsedLyrics.lines[this.activeLineIndex - 1] || null,
+          this.parsedLyrics.lines[this.activeLineIndex + 2] || null,
+        );
       }
     }
     this.lastPresetId = preset.id;
@@ -235,6 +294,7 @@ export class OverlayRenderer {
   public applyPlaybackTick(track: FullStatePayload['track']) {
     if (!this.state || !track) return;
     this.state.track = track;
+    this.vinylDiscEl.classList.toggle('playing', Boolean(track.isPlaying));
   }
 
   public applyAudioMetrics(metrics: AudioMetrics) {
@@ -304,7 +364,9 @@ export class OverlayRenderer {
         this.currentWordEls = [];
         this.interludeDotEls = [];
         this.currentLineEl.innerHTML = `<span class="lyric-idle">Đang chờ nhạc từ Spotify, YouTube hoặc trình phát nhạc...</span>`;
+        this.prevLineEl.textContent = '';
         this.nextLineEl.textContent = '';
+        this.nextLine2El.textContent = '';
       }
       return;
     }
@@ -320,7 +382,9 @@ export class OverlayRenderer {
           ? `Đang đồng bộ lyric cho "${this.state.track.cleanTitle}"...`
           : `♪  ${this.state.track.cleanTitle}`;
         this.currentLineEl.innerHTML = `<span class="lyric-idle">${this.escapeHtml(msg)}</span>`;
+        this.prevLineEl.textContent = '';
         this.nextLineEl.textContent = this.state.track.cleanArtist || '';
+        this.nextLine2El.textContent = '';
       }
       return;
     }
@@ -347,9 +411,11 @@ export class OverlayRenderer {
     if (idx !== this.activeLineIndex) {
       this.activeLineIndex = idx;
       this.lastActiveWordIndex = -1;
+      const prev = idx > 0 ? this.parsedLyrics.lines[idx - 1] || null : null;
       const current = this.parsedLyrics.lines[idx];
       const next = this.parsedLyrics.lines[idx + 1] || null;
-      this.renderActiveLine(current, next);
+      const next2 = this.parsedLyrics.lines[idx + 2] || null;
+      this.renderActiveLine(current, next, prev, next2);
     }
 
     // Update interlude breathing dots if current line is an instrumental break
@@ -380,7 +446,8 @@ export class OverlayRenderer {
         this.lastActiveWordIndex = currentWordIdx;
         const wordEl = this.currentWordEls[currentWordIdx];
         const reactivity = this.state?.config.beatReactivity ?? 1.0;
-        if (wordEl && reactivity > 0.05) {
+        const density = this.state?.config.particleDensity ?? 1.0;
+        if (wordEl && reactivity > 0.05 && density > 0.02) {
           const rect = wordEl.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
             this.vfx.spawnWordParticles(
@@ -388,7 +455,7 @@ export class OverlayRenderer {
               rect.top + rect.height * 0.5,
               rect.width,
               this.activePreset,
-              reactivity,
+              reactivity * density,
               this.audio.beatPulse,
             );
           }
@@ -419,15 +486,25 @@ export class OverlayRenderer {
     }
   }
 
-  private renderActiveLine(line: LyricLine, nextLine: LyricLine | null) {
+  private renderActiveLine(
+    line: LyricLine,
+    nextLine: LyricLine | null,
+    prevLine: LyricLine | null = null,
+    nextLine2: LyricLine | null = null,
+  ) {
     gsap.killTweensOf(this.currentLineEl);
     gsap.killTweensOf(this.currentWordEls);
     gsap.killTweensOf(this.ghostLineEl);
+    gsap.killTweensOf(this.prevLineEl);
+    gsap.killTweensOf(this.nextLineEl);
+    gsap.killTweensOf(this.nextLine2El);
 
     const reactivity = this.state?.config.beatReactivity ?? 1.0;
+    const density = this.state?.config.particleDensity ?? 1.0;
+    const cinematic = Boolean(this.state?.config.cinematicMultiLine);
 
-    // Cinematic outgoing ghost float-up of previous lyric line
-    if (this.previousLineText && this.previousLineText !== line.text) {
+    // Outgoing ghost float-up when not in 3-line cinematic mode
+    if (!cinematic && this.previousLineText && this.previousLineText !== line.text) {
       this.ghostLineEl.textContent = this.previousLineText;
       gsap.fromTo(
         this.ghostLineEl,
@@ -438,7 +515,9 @@ export class OverlayRenderer {
     this.previousLineText = line.text;
 
     // Burst genre-specific VFX particles & shockwave on new line
-    this.vfx.triggerLineBurst(this.activePreset, reactivity);
+    if (density > 0.02) {
+      this.vfx.triggerLineBurst(this.activePreset, reactivity * density);
+    }
 
     if (!line.text) {
       this.renderInterludeDots(nextLine?.text || '');
@@ -463,7 +542,9 @@ export class OverlayRenderer {
       this.currentWordEls = [];
     }
 
+    this.prevLineEl.textContent = cinematic ? prevLine?.text || '' : '';
     this.nextLineEl.textContent = nextLine?.text || '';
+    this.nextLine2El.textContent = cinematic ? nextLine2?.text || '' : '';
 
     // Genre-Aware 3D Kinetic Entrance via GSAP
     const p = this.activePreset;
@@ -569,11 +650,27 @@ export class OverlayRenderer {
         break;
     }
 
+    if (cinematic && this.prevLineEl.textContent) {
+      gsap.fromTo(
+        this.prevLineEl,
+        { opacity: 0.72, y: 14, scale: 1.03 },
+        { opacity: 0.4, y: 0, scale: 1, duration: Math.min(0.46, dur + 0.1), ease: 'power2.out' },
+      );
+    }
+
     if (this.nextLineEl.textContent) {
       gsap.fromTo(
         this.nextLineEl,
-        { opacity: 0, y: 10 },
-        { opacity: 0.72, y: 0, duration: Math.min(0.42, dur), ease: 'power2.out' },
+        { opacity: 0, y: 12 },
+        { opacity: 0.74, y: 0, duration: Math.min(0.42, dur), ease: 'power2.out' },
+      );
+    }
+
+    if (cinematic && this.nextLine2El.textContent) {
+      gsap.fromTo(
+        this.nextLine2El,
+        { opacity: 0, y: 14 },
+        { opacity: 0.34, y: 0, duration: Math.min(0.48, dur + 0.08), ease: 'power2.out' },
       );
     }
   }
@@ -589,7 +686,9 @@ export class OverlayRenderer {
       </div>
     `;
     this.interludeDotEls = Array.from(this.currentLineEl.querySelectorAll('.interlude-dot'));
+    this.prevLineEl.textContent = '';
     this.nextLineEl.textContent = upcomingText;
+    this.nextLine2El.textContent = '';
 
     gsap.fromTo(
       this.currentLineEl,
@@ -616,10 +715,20 @@ export class OverlayRenderer {
 
   private applyBeatReactivity(nowPerf: number) {
     const reactivity = this.state?.config.beatReactivity ?? 1.0;
+    const visStyle = this.state?.config.visualizerStyle || 'auto';
+    const density = this.state?.config.particleDensity ?? 1.0;
     const p = this.activePreset;
 
     // Render 60fps Canvas VFX (shockwaves, word-anchored particles, genre visualizers, glitch slices)
-    this.vfx.render(nowPerf, p, this.audio, reactivity, this.isInterludeActive ? 1 : 0);
+    this.vfx.render(
+      nowPerf,
+      p,
+      this.audio,
+      reactivity,
+      this.isInterludeActive ? 1 : 0,
+      visStyle,
+      density,
+    );
 
     if (this.beatBars.length === 3) {
       const b = Math.max(2, Math.round(2 + this.audio.bass * 9));
@@ -695,6 +804,19 @@ export class OverlayRenderer {
       this.lastChromaKey = 'none';
       this.currentLineEl.style.setProperty('--lp-chroma-shadow', '0 0 0 transparent');
     }
+  }
+
+  private hexToRgba(hex: string, alpha: number): string {
+    const clean = hex.replace('#', '');
+    if (clean.length === 6) {
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      }
+    }
+    return `rgba(251, 191, 36, ${alpha})`;
   }
 
   private escapeHtml(str: string): string {

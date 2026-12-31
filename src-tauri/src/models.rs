@@ -101,6 +101,18 @@ fn default_update_repo() -> String {
     "dthangitdev/lyric-pulse".to_string()
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+fn default_auto() -> String {
+    "auto".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -120,6 +132,20 @@ pub struct AppConfig {
     pub lastfm_api_key: String,
     #[serde(default = "default_update_repo")]
     pub update_repo: String,
+    #[serde(default = "default_true")]
+    pub adaptive_album_color: bool,
+    #[serde(default = "default_true")]
+    pub show_spinning_vinyl: bool,
+    #[serde(default = "default_true")]
+    pub cinematic_multi_line: bool,
+    #[serde(default = "default_auto")]
+    pub visualizer_style: String,
+    #[serde(default = "default_auto")]
+    pub word_highlight_override: String,
+    #[serde(default = "default_one")]
+    pub particle_density: f32,
+    #[serde(default)]
+    pub font_family_override: String,
     pub demo_mode: bool,
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
@@ -145,6 +171,13 @@ impl Default for AppConfig {
             monitor_index: 0,
             lastfm_api_key: String::new(),
             update_repo: default_update_repo(),
+            adaptive_album_color: true,
+            show_spinning_vinyl: true,
+            cinematic_multi_line: true,
+            visualizer_style: "auto".to_string(),
+            word_highlight_override: "auto".to_string(),
+            particle_density: 1.0,
+            font_family_override: String::new(),
             demo_mode: false,
             overlay_x: None,
             overlay_y: None,
@@ -212,6 +245,8 @@ pub struct FullStatePayload {
     pub monitors: Vec<MonitorInfo>,
     pub lyrics_loading: bool,
     pub status_message: String,
+    pub album_art_data_url: Option<String>,
+    pub album_accent_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

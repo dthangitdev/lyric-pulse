@@ -39,6 +39,8 @@ struct InnerState {
     genre: GenreInfo,
     lyrics_loading: bool,
     status_message: String,
+    album_art_data_url: Option<String>,
+    album_accent_color: Option<String>,
     active_fetch_seq: u64,
 }
 
@@ -76,6 +78,8 @@ impl InnerState {
             monitors: self.monitors.clone(),
             lyrics_loading: self.lyrics_loading,
             status_message: self.status_message.clone(),
+            album_art_data_url: self.album_art_data_url.clone(),
+            album_accent_color: self.album_accent_color.clone(),
         }
     }
 }
@@ -478,6 +482,8 @@ fn apply_demo_snapshot(
         guard.genre = genre;
         guard.lyrics_loading = false;
         guard.status_message = status_message;
+        guard.album_art_data_url = None;
+        guard.album_accent_color = None;
         let _ = guard.store.save_config(&guard.config);
         guard.snapshot_payload()
     };
@@ -849,6 +855,8 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                     g.active_fetch_seq += 1;
                     let seq = g.active_fetch_seq;
                     g.track = Some(snap.clone());
+                    g.album_art_data_url = None;
+                    g.album_accent_color = None;
 
                     let cached_entry = g.store.get(&snap.track_key).cloned();
                     g.track_offset_ms = cached_entry.as_ref().map(|e| e.offset_ms).unwrap_or(0);
@@ -903,6 +911,34 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                     emit_full_state(&app_media, &payload);
                     (seq, cached_lyrics, cached_genre, lfm, pr)
                 };
+
+                // Fetch album art thumbnail & adaptive accent color in the background (non-blocking)
+                {
+                    let app_art = app_media.clone();
+                    let shared_art = shared_media.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let visuals = tokio::task::spawn_blocking(gsmtc::fetch_current_album_visuals)
+                            .await
+                            .ok()
+                            .flatten();
+                        if let Some((art_url, accent_hex)) = visuals {
+                            let payload_opt = {
+                                let Ok(mut g) = shared_art.inner.lock() else {
+                                    return;
+                                };
+                                if g.active_fetch_seq != seq {
+                                    return;
+                                }
+                                g.album_art_data_url = Some(art_url);
+                                g.album_accent_color = Some(accent_hex);
+                                Some(g.snapshot_payload())
+                            };
+                            if let Some(p) = payload_opt {
+                                emit_full_state(&app_art, &p);
+                            }
+                        }
+                    });
+                }
 
                 // Fetch lyrics & genre independently so lyrics appear immediately without waiting for genre APIs
                 if cached_lyrics.is_none() {
@@ -1045,6 +1081,8 @@ pub fn run() {
             },
             lyrics_loading: false,
             status_message: "Đang lắng nghe Windows Media Session (Spotify, YouTube, trình phát nhạc)...".to_string(),
+            album_art_data_url: None,
+            album_accent_color: None,
             active_fetch_seq: 0,
         }),
         audio_metrics,
