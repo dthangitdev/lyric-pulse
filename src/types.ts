@@ -1,0 +1,159 @@
+export interface TrackSnapshot {
+  trackKey: string;
+  rawTitle: string;
+  rawArtist: string;
+  album: string;
+  cleanTitle: string;
+  cleanArtist: string;
+  featuredArtists: string[];
+  sourceApp: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  updatedAtMs: number;
+}
+
+export interface LyricCandidate {
+  id: string;
+  trackName: string;
+  artistName: string;
+  albumName: string;
+  durationSec: number | null;
+  syncedLyrics: string | null;
+  plainLyrics: string | null;
+  instrumental: boolean;
+  score: number;
+  source: string;
+}
+
+export interface GenreInfo {
+  presetId: string;
+  genreLabel: string;
+  confidence: number;
+  source: string;
+  rawTags: string[];
+  locked: boolean;
+}
+
+export interface AudioMetrics {
+  bass: number;
+  mid: number;
+  high: number;
+  rms: number;
+  beatPulse: number;
+  bpm: number;
+  active: boolean;
+  suggestedPreset: string | null;
+}
+
+export type PlacementMode = 'desktopLayer' | 'alwaysOnTop';
+export type OverlayAnchor = 'bottomCenter' | 'center' | 'topCenter' | 'bottomLeft' | 'custom';
+
+export interface MonitorInfo {
+  index: number;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+}
+
+export interface AppConfig {
+  placementMode: PlacementMode;
+  clickThrough: boolean;
+  overlayVisible: boolean;
+  activePresetOverride: string | null;
+  globalOffsetMs: number;
+  scale: number;
+  opacity: number;
+  maxWidthPx: number;
+  anchor: OverlayAnchor;
+  beatReactivity: number;
+  showUpcomingLine: boolean;
+  showTrackBadge: boolean;
+  monitorIndex: number;
+  lastfmApiKey: string;
+  updateRepo: string;
+  demoMode: boolean;
+  overlayX: number | null;
+  overlayY: number | null;
+  overlayWidth: number;
+  overlayHeight: number;
+}
+
+export type AnimationStyle = 'slam' | 'bloom' | 'pulse' | 'drift' | 'impact' | 'silk';
+export type WordHighlightMode = 'karaoke' | 'pop' | 'glow' | 'underline';
+
+export interface ThemePreset {
+  id: string;
+  name: string;
+  shortLabel: string;
+  description: string;
+  genreTags: string[];
+  fontFamily: string;
+  secondaryFontFamily: string;
+  fontWeight: number;
+  fontSizePx: number;
+  letterSpacing: string;
+  lineHeight: number;
+  textTransform: string;
+  textAlign: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  glowColor: string;
+  glowStrength: number;
+  shadow: string;
+  backdropBlur: number;
+  backdropColor: string;
+  animationStyle: AnimationStyle | string;
+  enterDurationMs: number;
+  bassShakePx: number;
+  bassScale: number;
+  beatGlowBoost: number;
+  wordHighlightMode: WordHighlightMode | string;
+}
+
+export interface FullStatePayload {
+  track: TrackSnapshot | null;
+  candidates: LyricCandidate[];
+  selectedLyricId: string | null;
+  trackOffsetMs: number;
+  genre: GenreInfo;
+  activePresetId: string;
+  config: AppConfig;
+  presets: ThemePreset[];
+  monitors: MonitorInfo[];
+  lyricsLoading: boolean;
+  statusMessage: string;
+}
+
+export interface LyricWord {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+
+export interface LyricLine {
+  timeMs: number;
+  endMs: number;
+  text: string;
+  words: LyricWord[];
+}
+
+export interface ParsedLyrics {
+  isSynced: boolean;
+  fileOffsetMs: number;
+  lines: LyricLine[];
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseNotes: string;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  assetName: string | null;
+}

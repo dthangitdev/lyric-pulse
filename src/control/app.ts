@@ -1,0 +1,884 @@
+import type {
+  AppConfig,
+  AudioMetrics,
+  FullStatePayload,
+  OverlayAnchor,
+  PlacementMode,
+  ThemePreset,
+  UpdateCheckResult,
+} from '../types';
+import { bridge, isTauriEnv } from '../services/bridge';
+import { DEMO_TRACKS, synthesizeDemoAudio } from '../services/demoEngine';
+
+type TabKey = 'live' | 'layout' | 'presets';
+
+export class ControlApp {
+  private root: HTMLElement;
+  private state: FullStatePayload | null = null;
+  private activeTab: TabKey = 'live';
+  private editingPresetId = 'rap-hiphop';
+  private jsonDraft = '';
+  private jsonFeedback: { ok: boolean; text: string } | null = null;
+  private updateChecking = false;
+  private updateInstalling = false;
+  private updateResult: UpdateCheckResult | null = null;
+  private updateError: string | null = null;
+  private demoRaf = 0;
+
+  // Live audio bar DOM refs for smooth 30fps updates without full re-render
+  private bassBarEl: HTMLElement | null = null;
+  private midBarEl: HTMLElement | null = null;
+  private highBarEl: HTMLElement | null = null;
+  private bpmEl: HTMLElement | null = null;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+  }
+
+  public async init() {
+    this.state = await bridge.getFullState();
+    this.editingPresetId = this.state.activePresetId || 'rap-hiphop';
+    this.syncJsonDraft();
+    this.render();
+
+    await bridge.subscribeState((next) => {
+      this.state = next;
+      if (!this.jsonDraft) {
+        this.syncJsonDraft();
+      }
+      this.render();
+    });
+
+    await bridge.subscribeAudioMetrics((m) => {
+      this.updateAudioBars(m);
+    });
+
+    // Smooth demo meter animation in browser preview or Demo Mode
+    const loop = (now: number) => {
+      this.demoRaf = requestAnimationFrame(loop);
+      if (this.state && (this.state.config.demoMode || !isTauriEnv())) {
+        const demo =
+          DEMO_TRACKS.find((d) => d.track.trackKey === this.state?.track?.trackKey) ||
+          DEMO_TRACKS[0];
+        this.updateAudioBars(synthesizeDemoAudio(demo.bpm, demo.bassWeight, now / 1000));
+      }
+    };
+    this.demoRaf = requestAnimationFrame(loop);
+  }
+
+  public destroy() {
+    cancelAnimationFrame(this.demoRaf);
+  }
+
+  private syncJsonDraft() {
+    const preset = this.state?.presets.find((p) => p.id === this.editingPresetId);
+    if (preset) {
+      this.jsonDraft = JSON.stringify(preset, null, 2);
+    }
+  }
+
+  private updateAudioBars(m: AudioMetrics) {
+    if (this.bassBarEl) this.bassBarEl.style.width = `${Math.round(m.bass * 100)}%`;
+    if (this.midBarEl) this.midBarEl.style.width = `${Math.round(m.mid * 100)}%`;
+    if (this.highBarEl) this.highBarEl.style.width = `${Math.round(m.high * 100)}%`;
+    if (this.bpmEl) {
+      this.bpmEl.textContent = m.active
+        ? m.bpm > 30
+          ? `${Math.round(m.bpm)} BPM`
+          : 'WASAPI Live'
+        : 'Chờ âm thanh';
+    }
+  }
+
+  private render() {
+    if (!this.state) return;
+    const s = this.state;
+    const cfg = s.config;
+
+    this.root.innerHTML = `
+      <div class="app-shell">
+        <header class="topbar">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+            </div>
+            <div>
+              <div class="brand-title">LyricPulse</div>
+              <div class="brand-sub">Desktop Genre-Aware Kinetic Lyric Overlay</div>
+            </div>
+          </div>
+
+          <div class="topbar-actions">
+            ${
+              !isTauriEnv()
+                ? `<a class="btn btn-sm" href="/index.html" target="_blank" style="text-decoration:none;">Xem Overlay ↗</a>`
+                : ''
+            }
+            <button id="btn-topbar-update" class="btn btn-sm ${this.updateResult?.hasUpdate ? 'btn-active' : ''}">
+              ${
+                this.updateChecking
+                  ? 'Đang kiểm tra...'
+                  : this.updateResult?.hasUpdate
+                    ? `Có bản mới v${this.esc(this.updateResult.latestVersion)}`
+                    : 'Cập nhật'
+              }
+            </button>
+            <button id="btn-toggle-drag" class="btn btn-sm ${!cfg.clickThrough ? 'btn-active' : ''}">
+              ${cfg.clickThrough ? 'Di chuyển Overlay' : 'Đang mở khóa — Khóa xuyên chuột'}
+            </button>
+            <button id="btn-toggle-vis" class="btn btn-sm ${cfg.overlayVisible ? 'btn-primary' : ''}">
+              ${cfg.overlayVisible ? 'Overlay: Đang bật' : 'Overlay: Đang ẩn'}
+            </button>
+          </div>
+        </header>
+
+        <nav class="tabs-bar">
+          <div class="tabs">
+            <button class="tab-btn ${this.activeTab === 'live' ? 'active' : ''}" data-tab="live">
+              Trực tiếp & Đồng bộ
+            </button>
+            <button class="tab-btn ${this.activeTab === 'layout' ? 'active' : ''}" data-tab="layout">
+              Lớp phủ & Vị trí
+            </button>
+            <button class="tab-btn ${this.activeTab === 'presets' ? 'active' : ''}" data-tab="presets">
+              JSON Theme Presets
+            </button>
+          </div>
+          <div class="status-note" title="${this.esc(s.statusMessage)}">${this.esc(s.statusMessage)}</div>
+        </nav>
+
+        <main class="main-content">
+          ${this.activeTab === 'live' ? this.renderLiveTab(s) : ''}
+          ${this.activeTab === 'layout' ? this.renderLayoutTab(s) : ''}
+          ${this.activeTab === 'presets' ? this.renderPresetsTab(s) : ''}
+        </main>
+      </div>
+    `;
+
+    this.bassBarEl = this.root.querySelector('#meter-bass');
+    this.midBarEl = this.root.querySelector('#meter-mid');
+    this.highBarEl = this.root.querySelector('#meter-high');
+    this.bpmEl = this.root.querySelector('#audio-bpm');
+
+    this.bindEvents();
+  }
+
+  private renderLiveTab(s: FullStatePayload): string {
+    const t = s.track;
+    const isAuto = s.config.activePresetOverride === null;
+    const formatDur = (sec: number | null) => {
+      if (!sec || sec <= 0) return '--:--';
+      const m = Math.floor(sec / 60);
+      const r = Math.round(sec % 60);
+      return `${m}:${r.toString().padStart(2, '0')}`;
+    };
+
+    return `
+      <section class="panel">
+        <div class="now-playing">
+          <div class="track-meta">
+            <h1>${t ? this.esc(t.cleanTitle) : 'Chưa phát hiện bài nhạc'}</h1>
+            <div class="track-artist">
+              ${
+                t
+                  ? this.esc(t.cleanArtist || 'Không rõ nghệ sĩ') +
+                    (t.featuredArtists.length ? ` ft. ${this.esc(t.featuredArtists.join(', '))}` : '')
+                  : 'Mở Spotify, YouTube trên Chrome/Edge hoặc bật Demo bên dưới.'
+              }
+            </div>
+            ${
+              t && t.rawTitle !== t.cleanTitle
+                ? `<div class="track-raw">Raw GSMTC: ${this.esc(t.rawTitle)}</div>`
+                : ''
+            }
+            <div class="track-tags">
+              ${t ? `<span class="tag">${this.esc(t.sourceApp || 'Media Session')}</span>` : ''}
+              <span class="tag tag-accent">
+                Thể loại: ${this.esc(s.genre.genreLabel)} (${this.esc(s.genre.source)})
+              </span>
+              ${
+                s.genre.locked
+                  ? `<span class="tag tag-ok">Đã khóa preset cho bài này</span>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="audio-box">
+            <div class="audio-top">
+              <span>WASAPI Loopback FFT</span>
+              <span class="audio-bpm" id="audio-bpm">-- BPM</span>
+            </div>
+            <div class="meter-rows">
+              <div class="meter-row">
+                <span>Bass</span>
+                <div class="meter-track"><div class="meter-fill bass" id="meter-bass"></div></div>
+              </div>
+              <div class="meter-row">
+                <span>Mid</span>
+                <div class="meter-track"><div class="meter-fill mid" id="meter-mid"></div></div>
+              </div>
+              <div class="meter-row">
+                <span>High</span>
+                <div class="meter-track"><div class="meter-fill high" id="meter-high"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Đổi Preset nhanh & Khóa thể loại</div>
+              <div class="panel-sub">Tự biến hóa theo thể loại hoặc chọn thủ công ngay lập tức</div>
+            </div>
+            ${
+              t
+                ? `<button id="btn-lock-track" class="btn btn-sm ${s.genre.locked ? 'btn-active' : ''}">
+                    ${s.genre.locked ? 'Bỏ khóa bài này' : 'Khóa cho bài này'}
+                  </button>`
+                : ''
+            }
+          </div>
+          <div class="preset-grid">
+            <button class="preset-chip ${isAuto ? 'selected' : ''}" data-preset="auto">
+              Auto (Genre-Aware)
+            </button>
+            ${s.presets
+              .map(
+                (p) => `
+                <button
+                  class="preset-chip ${!isAuto && s.config.activePresetOverride === p.id ? 'selected' : ''}"
+                  data-preset="${this.esc(p.id)}"
+                  title="${this.esc(p.description)}"
+                >
+                  ${this.esc(p.name)}
+                </button>`,
+              )
+              .join('')}
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Chỉnh lệch nhịp (Sync Offset)</div>
+              <div class="panel-sub">Tự lưu cache riêng cho từng bài hát</div>
+            </div>
+            <div class="offset-readout" id="offset-readout">
+              ${s.trackOffsetMs >= 0 ? `+${s.trackOffsetMs}` : s.trackOffsetMs} ms
+            </div>
+          </div>
+          <input
+            id="offset-slider"
+            class="slider"
+            type="range"
+            min="-5000"
+            max="5000"
+            step="50"
+            value="${s.trackOffsetMs}"
+          />
+          <div class="nudge-row">
+            <button class="btn btn-sm" data-offset-delta="-500">-500ms</button>
+            <button class="btn btn-sm" data-offset-delta="-100">-100ms</button>
+            <button class="btn btn-sm" data-offset-reset="1">0 ms</button>
+            <button class="btn btn-sm" data-offset-delta="100">+100ms</button>
+            <button class="btn btn-sm" data-offset-delta="500">+500ms</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Bản Lyric dự phòng (LRCLIB & Local LRC)</div>
+            <div class="panel-sub">Chọn bản khớp thời lượng nhất hoặc tìm thủ công khi YouTube đặt tên lạ</div>
+          </div>
+          <label class="btn btn-sm" style="cursor:pointer;">
+            Nạp file .lrc
+            <input id="input-local-lrc" type="file" accept=".lrc,.txt" style="display:none;" />
+          </label>
+        </div>
+
+        <form class="search-row" id="manual-search-form">
+          <input
+            id="search-title"
+            class="input"
+            placeholder="Tên bài hát..."
+            value="${this.esc(t?.cleanTitle || '')}"
+          />
+          <input
+            id="search-artist"
+            class="input"
+            placeholder="Ca sĩ..."
+            value="${this.esc(t?.cleanArtist || '')}"
+          />
+          <button type="submit" class="btn btn-primary" style="white-space:nowrap;">
+            Tìm LRCLIB
+          </button>
+        </form>
+
+        <div class="candidate-list">
+          ${
+            s.candidates.length === 0
+              ? `<div class="panel-sub" style="padding:10px 4px;">Chưa có bản lyric nào. Phát một bài hát hoặc nhập tên bài để tìm trên LRCLIB.</div>`
+              : s.candidates
+                  .map(
+                    (c) => `
+                  <button
+                    class="candidate-item ${c.id === s.selectedLyricId ? 'active' : ''}"
+                    data-lyric-id="${this.esc(c.id)}"
+                  >
+                    <div>
+                      <div class="cand-name">${this.esc(c.trackName)} — ${this.esc(c.artistName)}</div>
+                      <div class="cand-meta">${this.esc(c.albumName || c.source)} • ${formatDur(c.durationSec)}</div>
+                    </div>
+                    <div class="cand-badges">
+                      <span class="tag ${c.syncedLyrics ? 'tag-ok' : ''}">
+                        ${c.syncedLyrics ? 'Synced LRC' : 'Plain'}
+                      </span>
+                    </div>
+                  </button>`,
+                  )
+                  .join('')
+          }
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Chế độ Demo / Xem trước nhanh các thể loại</div>
+            <div class="panel-sub">Thử ngay hiệu ứng Rap, Ballad, EDM, Chill mà không cần mở trình phát nhạc</div>
+          </div>
+          <button id="btn-toggle-demo" class="btn btn-sm ${s.config.demoMode ? 'btn-active' : ''}">
+            ${s.config.demoMode ? 'Đang bật Demo (Tắt để nghe GSMTC)' : 'Bật Demo Mode'}
+          </button>
+        </div>
+        <div class="preset-grid">
+          ${DEMO_TRACKS.map(
+            (d) => `
+              <button
+                class="preset-chip ${s.track?.trackKey === d.track.trackKey ? 'selected' : ''}"
+                data-demo-track="${d.id}"
+              >
+                ${this.esc(d.label)}
+              </button>`,
+          ).join('')}
+        </div>
+      </section>
+
+      <div class="shortcut-strip">
+        <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> Hiện/Ẩn Overlay</span>
+        <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> Kéo đặt vị trí / Khóa xuyên chuột</span>
+        <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> Chỉnh offset ±100ms</span>
+      </div>
+    `;
+  }
+
+  private renderLayoutTab(s: FullStatePayload): string {
+    const c = s.config;
+    return `
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Lớp phủ Desktop & Tương thích Live Wallpaper</div>
+            <div class="panel-sub">Không thay thế hình nền hay can thiệp WorkerW — hoạt động song song Wallpaper Engine & Lively Wallpaper</div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Chế độ lớp phủ (Z-Order)</div>
+            <div class="setting-desc">Desktop Layer nằm trên Live Wallpaper & dưới ứng dụng; Always on Top nổi xuyên chuột</div>
+          </div>
+          <div class="setting-control">
+            <div class="segmented">
+              <button data-placement="desktopLayer" class="${c.placementMode === 'desktopLayer' ? 'active' : ''}">
+                Desktop Layer
+              </button>
+              <button data-placement="alwaysOnTop" class="${c.placementMode === 'alwaysOnTop' ? 'active' : ''}">
+                Always on Top
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Vị trí neo trên màn hình</div>
+            <div class="setting-desc">Hoặc nhấn Ctrl+Shift+L để kéo thả vị trí tự do</div>
+          </div>
+          <div class="setting-control">
+            <select id="sel-anchor" class="select" style="width:250px;">
+              <option value="bottomCenter" ${c.anchor === 'bottomCenter' ? 'selected' : ''}>Dưới — Giữa (Khuyên dùng)</option>
+              <option value="center" ${c.anchor === 'center' ? 'selected' : ''}>Chính giữa màn hình</option>
+              <option value="topCenter" ${c.anchor === 'topCenter' ? 'selected' : ''}>Trên — Giữa</option>
+              <option value="bottomLeft" ${c.anchor === 'bottomLeft' ? 'selected' : ''}>Dưới — Góc trái</option>
+              <option value="custom" ${c.anchor === 'custom' ? 'selected' : ''}>Tùy chỉnh (Kéo thả)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Màn hình hiển thị</div>
+            <div class="setting-desc">Hỗ trợ thiết lập đa màn hình Windows</div>
+          </div>
+          <div class="setting-control">
+            <select id="sel-monitor" class="select" style="width:270px;">
+              ${s.monitors
+                .map(
+                  (m) =>
+                    `<option value="${m.index}" ${c.monitorIndex === m.index ? 'selected' : ''}>${this.esc(m.name)}</option>`,
+                )
+                .join('')}
+            </select>
+            <button id="btn-refresh-monitors" class="btn btn-sm">Quét lại</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Tỉ lệ chữ (Scale)</div>
+            <div class="setting-desc">Phóng to hoặc thu gọn toàn bộ khối lyric</div>
+          </div>
+          <div class="setting-control">
+            <input id="rng-scale" class="slider" type="range" min="0.65" max="1.6" step="0.05" value="${c.scale}" />
+            <span class="range-val" id="val-scale">${Math.round(c.scale * 100)}%</span>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Độ trong suốt (Opacity)</div>
+            <div class="setting-desc">Hòa chữ tự nhiên vào Live Wallpaper</div>
+          </div>
+          <div class="setting-control">
+            <input id="rng-opacity" class="slider" type="range" min="0.35" max="1.0" step="0.01" value="${c.opacity}" />
+            <span class="range-val" id="val-opacity">${Math.round(c.opacity * 100)}%</span>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Độ nhạy rung theo Bass / Beat</div>
+            <div class="setting-desc">Điều chỉnh biên độ phản ứng theo WASAPI Loopback FFT</div>
+          </div>
+          <div class="setting-control">
+            <input id="rng-beat" class="slider" type="range" min="0" max="1.6" step="0.1" value="${c.beatReactivity}" />
+            <span class="range-val" id="val-beat">${Math.round(c.beatReactivity * 100)}%</span>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Hiển thị câu tiếp theo & nhãn bài hát</div>
+            <div class="setting-desc">Giữ giao diện tối giản tối đa khi xem hình nền động</div>
+          </div>
+          <div class="setting-control">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-next-line" type="checkbox" ${c.showUpcomingLine ? 'checked' : ''} />
+              Câu kế tiếp
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-left:10px;">
+              <input id="chk-track-badge" type="checkbox" ${c.showTrackBadge ? 'checked' : ''} />
+              Nhãn bài hát
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
+            <div class="panel-sub">
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.1.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+            </div>
+          </div>
+          <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>
+            ${this.updateChecking ? 'Đang kiểm tra...' : 'Kiểm tra cập nhật'}
+          </button>
+        </div>
+
+        <div class="search-row" style="margin-bottom:${this.updateResult || this.updateError ? '10px' : '0'};">
+          <input
+            id="input-update-repo"
+            class="input"
+            placeholder="username/lyric-pulse hoặc https://github.com/username/lyric-pulse"
+            value="${this.esc(c.updateRepo || '')}"
+          />
+          <button id="btn-save-update-repo" class="btn btn-sm" style="white-space:nowrap;">Lưu Repo</button>
+        </div>
+
+        ${
+          this.updateError
+            ? `<div class="msg-banner err">${this.esc(this.updateError)}</div>`
+            : ''
+        }
+
+        ${
+          this.updateResult
+            ? this.updateResult.hasUpdate
+              ? `<div class="msg-banner ok" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                  <div>
+                    <strong>Đã có phiên bản mới v${this.esc(this.updateResult.latestVersion)}!</strong>
+                    ${
+                      this.updateResult.releaseNotes
+                        ? `<div style="opacity:.85;margin-top:4px;font-size:12px;white-space:pre-line;">${this.esc(this.updateResult.releaseNotes.slice(0, 260))}</div>`
+                        : ''
+                    }
+                  </div>
+                  ${
+                    this.updateResult.downloadUrl
+                      ? `<button id="btn-install-update" class="btn btn-sm btn-primary" ${this.updateInstalling ? 'disabled' : ''}>
+                          ${this.updateInstalling ? 'Đang tải & mở bộ cài...' : 'Tải & Cài đặt ngay'}
+                        </button>`
+                      : `<span class="tag">Chưa có file .exe trong Release</span>`
+                  }
+                </div>`
+              : `<div class="msg-banner ok">Bạn đang dùng phiên bản mới nhất (v${this.esc(this.updateResult.currentVersion)}).</div>`
+            : ''
+        }
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Nguồn nhận diện thể loại (Tùy chọn)</div>
+            <div class="panel-sub">Mặc định đã dùng iTunes + MusicBrainz + WASAPI BPM/Bass không cần key. Nhập Last.fm API key để tăng độ chính xác cho nhạc Indie/Underground.</div>
+          </div>
+        </div>
+        <div class="search-row" style="margin-bottom:0;">
+          <input
+            id="input-lastfm-key"
+            class="input"
+            type="password"
+            placeholder="Last.fm API Key (tùy chọn)..."
+            value="${this.esc(c.lastfmApiKey)}"
+          />
+          <button id="btn-save-lastfm" class="btn btn-primary" style="white-space:nowrap;">Lưu Key</button>
+        </div>
+      </section>
+    `;
+  }
+
+  private renderPresetsTab(s: FullStatePayload): string {
+    return `
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Trình chỉnh sửa JSON Theme Preset</div>
+            <div class="panel-sub">Tùy chỉnh font chữ, màu sắc, glow, kiểu animation (slam / bloom / pulse / drift / impact / silk) và biên độ bass</div>
+          </div>
+          <button id="btn-reset-presets" class="btn btn-sm btn-ghost">Khôi phục mặc định</button>
+        </div>
+
+        <div class="preset-grid" style="margin-bottom:12px;">
+          ${s.presets
+            .map(
+              (p) => `
+              <button
+                class="preset-chip ${this.editingPresetId === p.id ? 'selected' : ''}"
+                data-edit-preset="${this.esc(p.id)}"
+              >
+                ${this.esc(p.name)}
+              </button>`,
+            )
+            .join('')}
+        </div>
+
+        <textarea id="json-preset-editor" class="json-editor" spellcheck="false">${this.esc(this.jsonDraft)}</textarea>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+          <button id="btn-apply-json" class="btn btn-primary">Lưu & Áp dụng Preset JSON</button>
+        </div>
+
+        ${
+          this.jsonFeedback
+            ? `<div class="msg-banner ${this.jsonFeedback.ok ? 'ok' : 'err'}">${this.esc(this.jsonFeedback.text)}</div>`
+            : ''
+        }
+      </section>
+    `;
+  }
+
+  private bindEvents() {
+    // Topbar actions
+    this.root.querySelector('#btn-topbar-update')?.addEventListener('click', () => {
+      this.activeTab = 'layout';
+      this.render();
+      void this.runUpdateCheck();
+    });
+    this.root.querySelector('#btn-toggle-drag')?.addEventListener('click', () => {
+      void bridge.toggleClickThrough();
+    });
+    this.root.querySelector('#btn-toggle-vis')?.addEventListener('click', () => {
+      void bridge.toggleOverlayVisibility();
+    });
+
+    // Tab switching
+    this.root.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeTab = btn.dataset.tab as TabKey;
+        this.jsonFeedback = null;
+        this.render();
+      });
+    });
+
+    // Preset quick switcher
+    this.root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.preset!;
+        void bridge.setPresetOverride(val === 'auto' ? null : val);
+      });
+    });
+
+    // Lock preset for current song
+    this.root.querySelector('#btn-lock-track')?.addEventListener('click', () => {
+      if (!this.state) return;
+      if (this.state.genre.locked) {
+        void bridge.lockTrackPreset(null);
+      } else {
+        void bridge.lockTrackPreset(this.state.activePresetId);
+      }
+    });
+
+    // Sync offset slider & nudges
+    const offsetSlider = this.root.querySelector<HTMLInputElement>('#offset-slider');
+    const offsetReadout = this.root.querySelector<HTMLElement>('#offset-readout');
+    offsetSlider?.addEventListener('input', () => {
+      const val = parseInt(offsetSlider.value, 10) || 0;
+      if (offsetReadout) offsetReadout.textContent = val >= 0 ? `+${val} ms` : `${val} ms`;
+    });
+    offsetSlider?.addEventListener('change', () => {
+      const val = parseInt(offsetSlider.value, 10) || 0;
+      void bridge.setTrackOffset(val);
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-offset-delta]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const delta = parseInt(btn.dataset.offsetDelta!, 10) || 0;
+        const next = (this.state?.trackOffsetMs || 0) + delta;
+        void bridge.setTrackOffset(next);
+      });
+    });
+
+    this.root.querySelector('[data-offset-reset]')?.addEventListener('click', () => {
+      void bridge.setTrackOffset(0);
+    });
+
+    // Alternate lyric selection
+    this.root.querySelectorAll<HTMLButtonElement>('[data-lyric-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void bridge.selectLyricCandidate(btn.dataset.lyricId!);
+      });
+    });
+
+    // Manual LRCLIB search
+    this.root.querySelector('#manual-search-form')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const title = this.root.querySelector<HTMLInputElement>('#search-title')?.value.trim() || '';
+      const artist = this.root.querySelector<HTMLInputElement>('#search-artist')?.value.trim() || '';
+      if (title) {
+        void bridge.searchLyricsManual(title, artist);
+      }
+    });
+
+    // Local .lrc import
+    this.root.querySelector<HTMLInputElement>('#input-local-lrc')?.addEventListener('change', (ev) => {
+      const input = ev.target as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = String(reader.result || '');
+        if (text.trim()) {
+          void bridge.importLocalLrc(text, file.name.replace(/\.[^.]+$/, ''));
+        }
+      };
+      reader.readAsText(file, 'utf-8');
+    });
+
+    // Demo Mode controls
+    this.root.querySelector('#btn-toggle-demo')?.addEventListener('click', () => {
+      if (!this.state) return;
+      const nextCfg: AppConfig = { ...this.state.config, demoMode: !this.state.config.demoMode };
+      void bridge.updateConfig(nextCfg);
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-demo-track]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!this.state) return;
+        const next = await bridge.selectDemoTrack(btn.dataset.demoTrack!);
+        this.state = next;
+        this.render();
+      });
+    });
+
+    // Layout & Placement controls
+    this.root.querySelectorAll<HTMLButtonElement>('[data-placement]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.state) return;
+        const mode = btn.dataset.placement as PlacementMode;
+        void bridge.updateConfig({ ...this.state.config, placementMode: mode });
+      });
+    });
+
+    this.root.querySelector<HTMLSelectElement>('#sel-anchor')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      const anchor = (ev.target as HTMLSelectElement).value as OverlayAnchor;
+      void bridge.updateConfig({ ...this.state.config, anchor });
+    });
+
+    this.root.querySelector<HTMLSelectElement>('#sel-monitor')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      const monitorIndex = parseInt((ev.target as HTMLSelectElement).value, 10) || 0;
+      void bridge.updateConfig({ ...this.state.config, monitorIndex });
+    });
+
+    this.root.querySelector('#btn-refresh-monitors')?.addEventListener('click', () => {
+      void bridge.refreshMonitors();
+    });
+
+    const bindRange = (id: string, valId: string, key: 'scale' | 'opacity' | 'beatReactivity') => {
+      const el = this.root.querySelector<HTMLInputElement>(id);
+      const valEl = this.root.querySelector<HTMLElement>(valId);
+      el?.addEventListener('input', () => {
+        if (valEl) valEl.textContent = `${Math.round(parseFloat(el.value) * 100)}%`;
+      });
+      el?.addEventListener('change', (ev) => {
+        if (!this.state) return;
+        const val = parseFloat((ev.target as HTMLInputElement).value);
+        void bridge.updateConfig({ ...this.state.config, [key]: val });
+      });
+    };
+    bindRange('#rng-scale', '#val-scale', 'scale');
+    bindRange('#rng-opacity', '#val-opacity', 'opacity');
+    bindRange('#rng-beat', '#val-beat', 'beatReactivity');
+
+    this.root.querySelector<HTMLInputElement>('#chk-next-line')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        showUpcomingLine: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelector<HTMLInputElement>('#chk-track-badge')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        showTrackBadge: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelector('#btn-save-lastfm')?.addEventListener('click', () => {
+      if (!this.state) return;
+      const key = this.root.querySelector<HTMLInputElement>('#input-lastfm-key')?.value.trim() || '';
+      void bridge.updateConfig({ ...this.state.config, lastfmApiKey: key });
+    });
+
+    // GitHub Releases Updater controls
+    this.root.querySelector('#btn-save-update-repo')?.addEventListener('click', () => {
+      if (!this.state) return;
+      const repo = this.root.querySelector<HTMLInputElement>('#input-update-repo')?.value.trim() || '';
+      void bridge.updateConfig({ ...this.state.config, updateRepo: repo });
+    });
+
+    this.root.querySelector('#btn-check-update')?.addEventListener('click', () => {
+      const repo = this.root.querySelector<HTMLInputElement>('#input-update-repo')?.value.trim() || '';
+      void this.runUpdateCheck(repo);
+    });
+
+    this.root.querySelector('#btn-install-update')?.addEventListener('click', async () => {
+      if (!this.updateResult?.downloadUrl) return;
+      this.updateInstalling = true;
+      this.updateError = null;
+      this.render();
+      try {
+        await bridge.downloadAndInstallUpdate(
+          this.updateResult.downloadUrl,
+          this.updateResult.assetName || 'LyricPulse-setup.exe',
+        );
+      } catch (err) {
+        this.updateInstalling = false;
+        this.updateError = err instanceof Error ? err.message : String(err);
+        this.render();
+      }
+    });
+
+    // JSON Theme Preset Editor
+    this.root.querySelectorAll<HTMLButtonElement>('[data-edit-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.editingPresetId = btn.dataset.editPreset!;
+        this.jsonFeedback = null;
+        this.syncJsonDraft();
+        this.render();
+      });
+    });
+
+    this.root.querySelector<HTMLTextAreaElement>('#json-preset-editor')?.addEventListener('input', (ev) => {
+      this.jsonDraft = (ev.target as HTMLTextAreaElement).value;
+    });
+
+    this.root.querySelector('#btn-apply-json')?.addEventListener('click', async () => {
+      if (!this.state) return;
+      try {
+        const edited = JSON.parse(this.jsonDraft) as ThemePreset;
+        if (!edited.id || !edited.name || !edited.fontFamily) {
+          throw new Error('JSON cần có tối thiểu các trường id, name, fontFamily.');
+        }
+        const updatedList = this.state.presets.map((p) => (p.id === this.editingPresetId ? edited : p));
+        await bridge.saveThemePresets(updatedList);
+        this.editingPresetId = edited.id;
+        this.jsonFeedback = { ok: true, text: `Đã lưu preset "${edited.name}" thành công.` };
+        this.render();
+      } catch (err) {
+        this.jsonFeedback = {
+          ok: false,
+          text: `Lỗi cú pháp JSON: ${err instanceof Error ? err.message : String(err)}`,
+        };
+        this.render();
+      }
+    });
+
+    this.root.querySelector('#btn-reset-presets')?.addEventListener('click', async () => {
+      await bridge.resetThemePresets();
+      this.jsonFeedback = { ok: true, text: 'Đã khôi phục toàn bộ JSON Theme Presets mặc định.' };
+      this.syncJsonDraft();
+      this.render();
+    });
+  }
+
+  private async runUpdateCheck(repoInput?: string) {
+    if (!this.state || this.updateChecking) return;
+    const repo = (repoInput !== undefined ? repoInput : this.state.config.updateRepo || '').trim();
+    if (repo && repo !== this.state.config.updateRepo) {
+      await bridge.updateConfig({ ...this.state.config, updateRepo: repo });
+    }
+    this.updateChecking = true;
+    this.updateError = null;
+    this.render();
+    try {
+      this.updateResult = await bridge.checkForUpdates(repo);
+    } catch (err) {
+      this.updateResult = null;
+      this.updateError = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.updateChecking = false;
+      this.render();
+    }
+  }
+
+  private esc(s: string): string {
+    return s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+}

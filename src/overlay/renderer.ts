@@ -1,0 +1,707 @@
+import gsap from 'gsap';
+import type {
+  AudioMetrics,
+  FullStatePayload,
+  LyricLine,
+  ParsedLyrics,
+  ThemePreset,
+} from '../types';
+import { DEFAULT_PRESETS } from '../presets/defaultPresets';
+import { findActiveLineIndex, parseLrc } from '../services/lrcParser';
+import { bridge, isTauriEnv } from '../services/bridge';
+import { DEMO_TRACKS, synthesizeDemoAudio } from '../services/demoEngine';
+import { OverlayVfxCanvas } from './vfxCanvas';
+
+export class OverlayRenderer {
+  private root: HTMLElement;
+  private stageEl!: HTMLElement;
+  private shellEl!: HTMLElement;
+  private ghostLineEl!: HTMLElement;
+  private microBarEl!: HTMLElement;
+  private genreTagEl!: HTMLElement;
+  private trackLabelEl!: HTMLElement;
+  private beatBars!: HTMLElement[];
+  private currentLineEl!: HTMLElement;
+  private nextLineEl!: HTMLElement;
+  private vfx!: OverlayVfxCanvas;
+
+  private state: FullStatePayload | null = null;
+  private activePreset: ThemePreset = DEFAULT_PRESETS[5];
+  private parsedLyrics: ParsedLyrics = { isSynced: false, fileOffsetMs: 0, lines: [] };
+  private activeLineIndex = -2;
+  private lastActiveWordIndex = -1;
+  private previousLineText = '';
+  private currentWordEls: HTMLElement[] = [];
+  private interludeDotEls: HTMLElement[] = [];
+  private isInterludeActive = false;
+  private lastGlitchMs = 0;
+  private glitchResetTimer: number | null = null;
+  private lastGlowRounded = -1;
+  private lastChromaKey = '';
+  private wordProgressCache: number[] = [];
+
+  private audio: AudioMetrics = {
+    bass: 0,
+    mid: 0,
+    high: 0,
+    rms: 0,
+    beatPulse: 0,
+    bpm: 0,
+    active: false,
+    suggestedPreset: null,
+  };
+
+  private lastLyricSignature = '';
+  private lastPresetId = '';
+  private rafId = 0;
+  private demoStartTimeMs = performance.now();
+  private currentDemoTrackId = DEMO_TRACKS[0].id;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.mountDom();
+  }
+
+  private mountDom() {
+    const inBrowser = !isTauriEnv();
+    if (inBrowser) {
+      document.body.classList.add('browser-preview');
+    }
+
+    this.root.innerHTML = `
+      ${inBrowser ? '<div class="preview-wallpaper-orb"></div>' : ''}
+      <canvas class="vfx-canvas" id="vfx-canvas"></canvas>
+      ${
+        inBrowser
+          ? `<div class="preview-toolbar" id="preview-toolbar">
+              <span style="opacity:.72;padding:0 4px;">Demo Live Wallpaper:</span>
+              <button data-demo="demo-rap" class="active">Rap</button>
+              <button data-demo="demo-ballad">Ballad</button>
+              <button data-demo="demo-edm">EDM</button>
+              <button data-demo="demo-chill">Chill</button>
+              <a href="/control.html" target="_blank">Control Center ↗</a>
+            </div>`
+          : ''
+      }
+      <div class="overlay-stage" id="overlay-stage">
+        <div class="reposition-bar" id="reposition-bar">
+          <span>Chế độ di chuyển Overlay — kéo để đặt vị trí trên Live Wallpaper</span>
+          <button class="reposition-btn" id="lock-overlay-btn">Lưu & Khóa xuyên chuột</button>
+        </div>
+
+        <div class="lyric-shell" id="lyric-shell">
+          <div class="lyric-ghost-line" id="lyric-ghost-line" aria-hidden="true"></div>
+
+          <div class="track-micro-bar" id="track-micro-bar">
+            <span class="genre-tag-pill" id="genre-tag">POP</span>
+            <span class="micro-sep">•</span>
+            <span id="track-label">LyricPulse</span>
+            <span class="beat-bars" id="beat-bars">
+              <span></span><span></span><span></span>
+            </span>
+          </div>
+
+          <div class="lyric-current-wrap">
+            <div class="lyric-current-line" id="lyric-current-line"></div>
+          </div>
+
+          <div class="lyric-next-line" id="lyric-next-line"></div>
+        </div>
+      </div>
+    `;
+
+    this.stageEl = this.root.querySelector('#overlay-stage')!;
+    this.shellEl = this.root.querySelector('#lyric-shell')!;
+    this.ghostLineEl = this.root.querySelector('#lyric-ghost-line')!;
+    this.microBarEl = this.root.querySelector('#track-micro-bar')!;
+    this.genreTagEl = this.root.querySelector('#genre-tag')!;
+    this.trackLabelEl = this.root.querySelector('#track-label')!;
+    this.beatBars = Array.from(this.root.querySelectorAll('#beat-bars span'));
+    this.currentLineEl = this.root.querySelector('#lyric-current-line')!;
+    this.nextLineEl = this.root.querySelector('#lyric-next-line')!;
+    this.vfx = new OverlayVfxCanvas(this.root.querySelector('#vfx-canvas')!);
+
+    // Dragging in interactive reposition mode
+    this.stageEl.addEventListener('mousedown', (ev) => {
+      if (!this.state || this.state.config.clickThrough) return;
+      if ((ev.target as HTMLElement).closest('button')) return;
+      void bridge.startOverlayDrag();
+    });
+
+    const lockBtn = this.root.querySelector('#lock-overlay-btn');
+    lockBtn?.addEventListener('click', async () => {
+      await bridge.saveCustomOverlayBounds();
+      await bridge.toggleClickThrough();
+    });
+
+    // Browser preview quick demo switcher
+    const toolbar = this.root.querySelector('#preview-toolbar');
+    toolbar?.addEventListener('click', async (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-demo]');
+      if (!btn) return;
+      const demoId = btn.dataset.demo!;
+      this.currentDemoTrackId = demoId;
+      this.demoStartTimeMs = performance.now();
+      toolbar.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const next = await bridge.selectDemoTrack(demoId);
+      this.applyState(next);
+    });
+  }
+
+  public applyState(state: FullStatePayload) {
+    this.state = state;
+    const preset =
+      state.presets.find((p) => p.id === state.activePresetId) ||
+      state.presets[0] ||
+      DEFAULT_PRESETS[5];
+    this.activePreset = preset;
+
+    // Reposition mode frame
+    this.stageEl.classList.toggle('reposition-mode', !state.config.clickThrough);
+
+    // Apply CSS variables from JSON Theme Preset + user config
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--lp-font', preset.fontFamily);
+    rootStyle.setProperty('--lp-font-secondary', preset.secondaryFontFamily);
+    rootStyle.setProperty('--lp-weight', String(preset.fontWeight));
+    rootStyle.setProperty('--lp-size', `${preset.fontSizePx}px`);
+    rootStyle.setProperty('--lp-tracking', preset.letterSpacing);
+    rootStyle.setProperty('--lp-leading', String(preset.lineHeight));
+    rootStyle.setProperty('--lp-transform', preset.textTransform);
+    rootStyle.setProperty('--lp-align', preset.textAlign);
+    rootStyle.setProperty('--lp-primary', preset.primaryColor);
+    rootStyle.setProperty('--lp-secondary', preset.secondaryColor);
+    rootStyle.setProperty('--lp-accent', preset.accentColor);
+    rootStyle.setProperty('--lp-glow-color', preset.glowColor);
+    rootStyle.setProperty('--lp-glow-strength', `${preset.glowStrength}px`);
+    rootStyle.setProperty('--lp-shadow', preset.shadow);
+    rootStyle.setProperty('--lp-backdrop-blur', `${preset.backdropBlur}px`);
+    rootStyle.setProperty('--lp-backdrop-color', preset.backdropColor);
+    rootStyle.setProperty('--lp-scale', String(state.config.scale));
+    rootStyle.setProperty('--lp-opacity', String(state.config.opacity));
+    rootStyle.setProperty('--lp-max-width', `${state.config.maxWidthPx}px`);
+
+    this.shellEl.classList.toggle('align-left', preset.textAlign === 'left');
+    this.shellEl.classList.toggle('align-right', preset.textAlign === 'right');
+
+    // Word highlight mode class
+    this.currentLineEl.classList.remove('mode-pop', 'mode-glow', 'mode-karaoke', 'mode-underline');
+    this.currentLineEl.classList.add(`mode-${preset.wordHighlightMode || 'karaoke'}`);
+
+    // Track badge visibility
+    this.microBarEl.classList.toggle('hidden', !state.config.showTrackBadge || !state.track);
+    this.nextLineEl.classList.toggle('hidden', !state.config.showUpcomingLine);
+
+    if (state.track) {
+      const artistPart = state.track.cleanArtist ? `${state.track.cleanArtist} — ` : '';
+      this.trackLabelEl.textContent = `${artistPart}${state.track.cleanTitle}`;
+    } else {
+      this.trackLabelEl.textContent = 'LyricPulse';
+    }
+    this.genreTagEl.textContent = preset.shortLabel || preset.name;
+
+    // Re-parse LRC only when selected lyric candidate changes
+    const selectedCand =
+      state.candidates.find((c) => c.id === state.selectedLyricId) || state.candidates[0] || null;
+    const sig = selectedCand
+      ? `${state.track?.trackKey || ''}::${selectedCand.id}::${selectedCand.syncedLyrics?.length || 0}`
+      : `${state.track?.trackKey || ''}::none`;
+
+    if (sig !== this.lastLyricSignature) {
+      this.lastLyricSignature = sig;
+      this.parsedLyrics = selectedCand
+        ? parseLrc(selectedCand.syncedLyrics, selectedCand.plainLyrics)
+        : { isSynced: false, fileOffsetMs: 0, lines: [] };
+      this.activeLineIndex = -2;
+      this.lastActiveWordIndex = -1;
+      this.isInterludeActive = false;
+      this.interludeDotEls = [];
+      if (state.track?.trackKey.startsWith('demo_')) {
+        this.demoStartTimeMs = performance.now();
+      }
+    }
+
+    // Re-trigger line entrance animation smoothly when preset changes live
+    if (this.lastPresetId && this.lastPresetId !== preset.id && this.activeLineIndex >= 0) {
+      const line = this.parsedLyrics.lines[this.activeLineIndex];
+      if (line) {
+        this.renderActiveLine(line, this.parsedLyrics.lines[this.activeLineIndex + 1] || null);
+      }
+    }
+    this.lastPresetId = preset.id;
+  }
+
+  public applyPlaybackTick(track: FullStatePayload['track']) {
+    if (!this.state || !track) return;
+    this.state.track = track;
+  }
+
+  public applyAudioMetrics(metrics: AudioMetrics) {
+    this.audio = metrics;
+  }
+
+  public startLoop() {
+    const tick = (nowPerf: number) => {
+      this.rafId = requestAnimationFrame(tick);
+      this.renderFrame(nowPerf);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public destroy() {
+    cancelAnimationFrame(this.rafId);
+    if (this.glitchResetTimer !== null) {
+      window.clearTimeout(this.glitchResetTimer);
+      this.glitchResetTimer = null;
+    }
+  }
+
+  private getEffectivePositionMs(nowPerf: number): number {
+    if (!this.state || !this.state.track) return 0;
+    const track = this.state.track;
+
+    let baseMs = track.positionMs;
+    if (this.state.config.demoMode || !isTauriEnv()) {
+      const dur = Math.max(track.durationMs || 40000, 10000);
+      baseMs = (nowPerf - this.demoStartTimeMs) % dur;
+    } else if (track.isPlaying) {
+      const elapsed = Math.max(0, Date.now() - track.updatedAtMs);
+      baseMs = track.positionMs + elapsed;
+      if (track.durationMs > 0) {
+        baseMs = Math.min(baseMs, track.durationMs);
+      }
+    }
+
+    // Combine per-track offset + global offset + LRC file [offset:] header
+    return (
+      baseMs +
+      this.state.trackOffsetMs +
+      this.state.config.globalOffsetMs -
+      this.parsedLyrics.fileOffsetMs
+    );
+  }
+
+  private renderFrame(nowPerf: number) {
+    if (!this.state) return;
+
+    // Synthesize lively beat telemetry during Demo Mode or Browser Preview
+    if (this.state.config.demoMode || !isTauriEnv()) {
+      const demoTrack =
+        DEMO_TRACKS.find((d) => d.track.trackKey === this.state?.track?.trackKey) ||
+        DEMO_TRACKS.find((d) => d.id === this.currentDemoTrackId) ||
+        DEMO_TRACKS[0];
+      this.audio = synthesizeDemoAudio(demoTrack.bpm, demoTrack.bassWeight, nowPerf / 1000);
+    }
+
+    this.applyBeatReactivity(nowPerf);
+
+    if (!this.state.track) {
+      this.isInterludeActive = false;
+      if (this.activeLineIndex !== -99) {
+        this.activeLineIndex = -99;
+        this.lastActiveWordIndex = -1;
+        this.currentWordEls = [];
+        this.interludeDotEls = [];
+        this.currentLineEl.innerHTML = `<span class="lyric-idle">Đang chờ nhạc từ Spotify, YouTube hoặc trình phát nhạc...</span>`;
+        this.nextLineEl.textContent = '';
+      }
+      return;
+    }
+
+    if (this.parsedLyrics.lines.length === 0) {
+      this.isInterludeActive = false;
+      if (this.activeLineIndex !== -98) {
+        this.activeLineIndex = -98;
+        this.lastActiveWordIndex = -1;
+        this.currentWordEls = [];
+        this.interludeDotEls = [];
+        const msg = this.state.lyricsLoading
+          ? `Đang đồng bộ lyric cho "${this.state.track.cleanTitle}"...`
+          : `♪  ${this.state.track.cleanTitle}`;
+        this.currentLineEl.innerHTML = `<span class="lyric-idle">${this.escapeHtml(msg)}</span>`;
+        this.nextLineEl.textContent = this.state.track.cleanArtist || '';
+      }
+      return;
+    }
+
+    const effectiveMs = this.getEffectivePositionMs(nowPerf);
+    let idx = findActiveLineIndex(this.parsedLyrics.lines, effectiveMs);
+
+    // Handle instrumental intro countdown before the first lyric line (> 1.0s lead-in)
+    const firstLine = this.parsedLyrics.lines[0];
+    if (idx < 0 && this.parsedLyrics.isSynced && firstLine && firstLine.timeMs - effectiveMs > 1000) {
+      this.isInterludeActive = true;
+      if (this.activeLineIndex !== -50) {
+        this.activeLineIndex = -50;
+        this.lastActiveWordIndex = -1;
+        this.renderInterludeDots(firstLine.text);
+      }
+      const introProgress = Math.max(0, Math.min(1, effectiveMs / Math.max(1, firstLine.timeMs)));
+      this.updateInterludeDots(introProgress, nowPerf);
+      return;
+    }
+
+    if (idx < 0) idx = 0;
+
+    if (idx !== this.activeLineIndex) {
+      this.activeLineIndex = idx;
+      this.lastActiveWordIndex = -1;
+      const current = this.parsedLyrics.lines[idx];
+      const next = this.parsedLyrics.lines[idx + 1] || null;
+      this.renderActiveLine(current, next);
+    }
+
+    // Update interlude breathing dots if current line is an instrumental break
+    const activeLine = this.parsedLyrics.lines[this.activeLineIndex];
+    if (activeLine && !activeLine.text) {
+      this.isInterludeActive = true;
+      const span = Math.max(1, activeLine.endMs - activeLine.timeMs);
+      const prog = Math.max(0, Math.min(1, (effectiveMs - activeLine.timeMs) / span));
+      this.updateInterludeDots(prog, nowPerf);
+      return;
+    }
+
+    this.isInterludeActive = false;
+
+    // Update smooth Liquid Karaoke progress & Word-Anchored Particles (avoiding layout thrash)
+    if (activeLine && this.currentWordEls.length > 0 && this.parsedLyrics.isSynced) {
+      let currentWordIdx = -1;
+      for (let i = 0; i < activeLine.words.length; i++) {
+        const w = activeLine.words[i];
+        if (effectiveMs >= w.startMs && effectiveMs < w.endMs) {
+          currentWordIdx = i;
+          break;
+        }
+      }
+
+      // Read layout BEFORE mutating styles to avoid forced synchronous reflow
+      if (currentWordIdx >= 0 && currentWordIdx !== this.lastActiveWordIndex) {
+        this.lastActiveWordIndex = currentWordIdx;
+        const wordEl = this.currentWordEls[currentWordIdx];
+        const reactivity = this.state?.config.beatReactivity ?? 1.0;
+        if (wordEl && reactivity > 0.05) {
+          const rect = wordEl.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            this.vfx.spawnWordParticles(
+              rect.left + rect.width * 0.5,
+              rect.top + rect.height * 0.5,
+              rect.width,
+              this.activePreset,
+              reactivity,
+              this.audio.beatPulse,
+            );
+          }
+        }
+      }
+
+      for (let i = 0; i < activeLine.words.length; i++) {
+        const w = activeLine.words[i];
+        const el = this.currentWordEls[i];
+        if (!el) continue;
+        const isCurrent = i === currentWordIdx;
+        const isPassed = effectiveMs >= w.endMs;
+
+        const targetPct = isCurrent
+          ? Math.max(0, Math.min(100, Math.round(((effectiveMs - w.startMs) / Math.max(1, w.endMs - w.startMs)) * 100)))
+          : isPassed
+            ? 100
+            : 0;
+
+        if (this.wordProgressCache[i] !== targetPct) {
+          this.wordProgressCache[i] = targetPct;
+          el.style.setProperty('--word-progress', `${targetPct}%`);
+        }
+
+        el.classList.toggle('active', isCurrent);
+        el.classList.toggle('passed', isPassed);
+      }
+    }
+  }
+
+  private renderActiveLine(line: LyricLine, nextLine: LyricLine | null) {
+    gsap.killTweensOf(this.currentLineEl);
+    gsap.killTweensOf(this.currentWordEls);
+    gsap.killTweensOf(this.ghostLineEl);
+
+    const reactivity = this.state?.config.beatReactivity ?? 1.0;
+
+    // Cinematic outgoing ghost float-up of previous lyric line
+    if (this.previousLineText && this.previousLineText !== line.text) {
+      this.ghostLineEl.textContent = this.previousLineText;
+      gsap.fromTo(
+        this.ghostLineEl,
+        { opacity: 0.45, y: 12, scale: 0.96, filter: 'blur(0px)' },
+        { opacity: 0, y: -38, scale: 0.88, filter: 'blur(7px)', duration: 0.48, ease: 'power2.out' },
+      );
+    }
+    this.previousLineText = line.text;
+
+    // Burst genre-specific VFX particles & shockwave on new line
+    this.vfx.triggerLineBurst(this.activePreset, reactivity);
+
+    if (!line.text) {
+      this.renderInterludeDots(nextLine?.text || '');
+      return;
+    } else if (line.words.length > 0) {
+      this.interludeDotEls = [];
+      this.currentLineEl.innerHTML = line.words
+        .map((w) => `<span class="lp-word" style="--word-progress:0%">${this.escapeHtml(w.text)}</span>`)
+        .join('');
+      this.currentWordEls = Array.from(this.currentLineEl.querySelectorAll('.lp-word'));
+      this.wordProgressCache = new Array(this.currentWordEls.length).fill(0);
+      if (!this.parsedLyrics.isSynced) {
+        this.currentWordEls.forEach((el, idx) => {
+          el.classList.add('passed');
+          el.style.setProperty('--word-progress', '100%');
+          this.wordProgressCache[idx] = 100;
+        });
+      }
+    } else {
+      this.interludeDotEls = [];
+      this.currentLineEl.textContent = line.text;
+      this.currentWordEls = [];
+    }
+
+    this.nextLineEl.textContent = nextLine?.text || '';
+
+    // Genre-Aware 3D Kinetic Entrance via GSAP
+    const p = this.activePreset;
+    const dur = Math.max(0.14, (p.enterDurationMs || 320) / 1000);
+
+    switch (p.animationStyle) {
+      case 'slam':
+        // Rap / Hip-Hop: punchy 3D slam + rapid staggered word pop
+        gsap.fromTo(
+          this.currentLineEl,
+          { opacity: 0, y: 26, scale: 1.16, rotateX: -22, filter: 'blur(0px)' },
+          { opacity: 1, y: 0, scale: 1, rotateX: 0, duration: dur, ease: 'back.out(1.9)' },
+        );
+        if (this.currentWordEls.length > 0) {
+          gsap.fromTo(
+            this.currentWordEls,
+            { y: 16, scale: 0.85, opacity: 0 },
+            {
+              y: 0,
+              scale: 1,
+              opacity: 1,
+              duration: dur * 0.9,
+              stagger: 0.025,
+              ease: 'back.out(1.6)',
+            },
+          );
+        }
+        break;
+
+      case 'bloom':
+        // Ballad / Nhạc tình: dreamy soft blur-to-sharp bloom with gentle wave stagger
+        gsap.fromTo(
+          this.currentLineEl,
+          { opacity: 0, y: 18, scale: 0.96, filter: 'blur(12px)' },
+          { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: dur, ease: 'power2.out' },
+        );
+        if (this.currentWordEls.length > 0) {
+          gsap.fromTo(
+            this.currentWordEls,
+            { y: 8, opacity: 0 },
+            { y: 0, opacity: 1, duration: dur * 0.9, stagger: 0.035, ease: 'sine.out' },
+          );
+        }
+        break;
+
+      case 'pulse':
+        // EDM: high-energy kinetic whip-in with 3D perspective flare
+        gsap.fromTo(
+          this.currentLineEl,
+          { opacity: 0, x: -34, scale: 0.9, skewX: -10, filter: 'blur(4px)' },
+          {
+            opacity: 1,
+            x: 0,
+            scale: 1,
+            skewX: 0,
+            filter: 'blur(0px)',
+            duration: dur,
+            ease: 'expo.out',
+          },
+        );
+        if (this.currentWordEls.length > 0) {
+          gsap.fromTo(
+            this.currentWordEls,
+            { x: 14, opacity: 0 },
+            { x: 0, opacity: 1, duration: dur * 0.95, stagger: 0.018, ease: 'power3.out' },
+          );
+        }
+        break;
+
+      case 'drift':
+        // Chill / Lo-fi: relaxed floating drift
+        gsap.fromTo(
+          this.currentLineEl,
+          { opacity: 0, y: 12, x: 12, filter: 'blur(5px)' },
+          { opacity: 1, y: 0, x: 0, filter: 'blur(0px)', duration: dur, ease: 'sine.out' },
+        );
+        break;
+
+      case 'impact':
+        // Rock / Metal: crisp skewed 3D impact
+        gsap.fromTo(
+          this.currentLineEl,
+          { opacity: 0, y: 22, skewX: -12, scale: 1.12, rotateX: 18, filter: 'blur(0px)' },
+          { opacity: 1, y: 0, skewX: 0, scale: 1, rotateX: 0, duration: dur, ease: 'power4.out' },
+        );
+        break;
+
+      case 'silk':
+      default:
+        // V-Pop / Acoustic: balanced fluid glide with delicate word rise
+        gsap.fromTo(
+          this.currentLineEl,
+          { opacity: 0, y: 18, filter: 'blur(5px)' },
+          { opacity: 1, y: 0, filter: 'blur(0px)', duration: dur, ease: 'power3.out' },
+        );
+        if (this.currentWordEls.length > 0) {
+          gsap.fromTo(
+            this.currentWordEls,
+            { y: 10, opacity: 0 },
+            { y: 0, opacity: 1, duration: dur * 0.85, stagger: 0.022, ease: 'power2.out' },
+          );
+        }
+        break;
+    }
+
+    if (this.nextLineEl.textContent) {
+      gsap.fromTo(
+        this.nextLineEl,
+        { opacity: 0, y: 10 },
+        { opacity: 0.72, y: 0, duration: Math.min(0.42, dur), ease: 'power2.out' },
+      );
+    }
+  }
+
+  private renderInterludeDots(upcomingText: string) {
+    gsap.killTweensOf(this.currentLineEl);
+    this.currentWordEls = [];
+    this.currentLineEl.innerHTML = `
+      <div class="interlude-dots" aria-label="Nhạc dạo">
+        <span class="interlude-dot"></span>
+        <span class="interlude-dot"></span>
+        <span class="interlude-dot"></span>
+      </div>
+    `;
+    this.interludeDotEls = Array.from(this.currentLineEl.querySelectorAll('.interlude-dot'));
+    this.nextLineEl.textContent = upcomingText;
+
+    gsap.fromTo(
+      this.currentLineEl,
+      { opacity: 0, scale: 0.9 },
+      { opacity: 1, scale: 1, duration: 0.45, ease: 'power2.out' },
+    );
+  }
+
+  private updateInterludeDots(progress: number, nowPerf: number) {
+    if (this.interludeDotEls.length !== 3) return;
+    const pulse = this.audio.active ? this.audio.beatPulse : 0;
+    for (let i = 0; i < 3; i++) {
+      const segStart = i / 3;
+      const local = Math.max(0, Math.min(1, (progress - segStart) * 3));
+      const wave = 0.5 + 0.5 * Math.sin(nowPerf * 0.0045 - i * 0.9);
+      const scale = 0.78 + local * 0.36 + wave * 0.1 + pulse * 0.18;
+      const opacity = 0.24 + local * 0.72 + wave * 0.08;
+      const dot = this.interludeDotEls[i];
+      dot.style.transform = `scale(${scale.toFixed(3)})`;
+      dot.style.opacity = Math.min(1, opacity).toFixed(3);
+      dot.classList.toggle('lit', local > 0.12);
+    }
+  }
+
+  private applyBeatReactivity(nowPerf: number) {
+    const reactivity = this.state?.config.beatReactivity ?? 1.0;
+    const p = this.activePreset;
+
+    // Render 60fps Canvas VFX (shockwaves, word-anchored particles, genre visualizers, glitch slices)
+    this.vfx.render(nowPerf, p, this.audio, reactivity, this.isInterludeActive ? 1 : 0);
+
+    if (this.beatBars.length === 3) {
+      const b = Math.max(2, Math.round(2 + this.audio.bass * 9));
+      const m = Math.max(2, Math.round(2 + this.audio.mid * 9));
+      const h = Math.max(2, Math.round(2 + this.audio.high * 9));
+      this.beatBars[0].style.height = `${b}px`;
+      this.beatBars[1].style.height = `${m}px`;
+      this.beatBars[2].style.height = `${h}px`;
+    }
+
+    if (!this.audio.active || reactivity <= 0.01) {
+      this.shellEl.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      if (this.lastChromaKey !== 'none') {
+        this.lastChromaKey = 'none';
+        this.currentLineEl.style.setProperty('--lp-chroma-shadow', '0 0 0 transparent');
+      }
+      return;
+    }
+
+    const pulse = this.audio.beatPulse * reactivity;
+    const bass = this.audio.bass * reactivity;
+
+    // Bass-synced scale & micro-shake tailored per genre preset
+    const scaleBoost = 1 + bass * p.bassScale + pulse * (p.bassScale * 0.65);
+    const shakeAmp = pulse > 0.18 ? pulse * p.bassShakePx : 0;
+    const shakeX = shakeAmp * Math.sin(nowPerf * 0.065);
+    const shakeY = shakeAmp * 0.55 * Math.cos(nowPerf * 0.085);
+
+    this.shellEl.style.transform = `translate3d(${shakeX.toFixed(1)}px, ${shakeY.toFixed(1)}px, 0) scale(${scaleBoost.toFixed(3)})`;
+
+    // Quantized glow update scoped to currentLineEl (avoids full-:root style recalc at 60fps)
+    const dynamicGlow = Math.round(p.glowStrength + pulse * p.glowStrength * p.beatGlowBoost * 0.7);
+    if (Math.abs(dynamicGlow - this.lastGlowRounded) >= 2) {
+      this.lastGlowRounded = dynamicGlow;
+      this.currentLineEl.style.setProperty('--lp-glow-strength', `${dynamicGlow}px`);
+    }
+
+    // Subtle chromatic RGB split + Glitch Slice burst on strong bass drops for Rap / EDM / Rock
+    const isEnergetic =
+      p.animationStyle === 'slam' || p.animationStyle === 'pulse' || p.animationStyle === 'impact';
+    if (isEnergetic && pulse > 0.32) {
+      const shift = Math.min(4.8, (pulse - 0.25) * 5.4);
+      const shiftRounded = (Math.round(shift * 2) / 2).toFixed(1);
+      if (this.lastChromaKey !== shiftRounded) {
+        this.lastChromaKey = shiftRounded;
+        this.currentLineEl.style.setProperty(
+          '--lp-chroma-shadow',
+          `${shiftRounded}px 0 0 rgba(56, 189, 248, 0.58), -${shiftRounded}px 0 0 rgba(244, 63, 94, 0.58)`,
+        );
+      }
+
+      // Punchy Glitch Slice trigger on heavy drops
+      if (pulse > 0.48 && nowPerf - this.lastGlitchMs > 320 && this.activeLineIndex >= 0) {
+        this.lastGlitchMs = nowPerf;
+        const dir = Math.random() < 0.5 ? -1 : 1;
+        this.currentLineEl.style.setProperty('--glitch-x', `${(dir * (3 + Math.random() * 4)).toFixed(1)}px`);
+        this.currentLineEl.style.setProperty('--glitch-skew', `${(dir * (2.5 + Math.random() * 3.5)).toFixed(1)}deg`);
+        this.currentLineEl.classList.add('glitch-hit');
+
+        if (this.glitchResetTimer !== null) {
+          window.clearTimeout(this.glitchResetTimer);
+        }
+        this.glitchResetTimer = window.setTimeout(() => {
+          this.currentLineEl.classList.remove('glitch-hit');
+        }, 135);
+
+        const rect = this.currentLineEl.getBoundingClientRect();
+        if (rect.height > 0) {
+          this.vfx.triggerGlitchSlices(rect.top + rect.height * 0.5, rect.height, p, reactivity);
+        }
+      }
+    } else if (this.lastChromaKey !== 'none') {
+      this.lastChromaKey = 'none';
+      this.currentLineEl.style.setProperty('--lp-chroma-shadow', '0 0 0 transparent');
+    }
+  }
+
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+}

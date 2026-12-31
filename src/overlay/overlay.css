@@ -1,0 +1,534 @@
+:root {
+  --lp-font: 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+  --lp-font-secondary: 'Be Vietnam Pro', 'Segoe UI', sans-serif;
+  --lp-weight: 600;
+  --lp-size: 48px;
+  --lp-tracking: 0em;
+  --lp-leading: 1.24;
+  --lp-transform: none;
+  --lp-align: center;
+  --lp-primary: #ffffff;
+  --lp-secondary: rgba(255, 255, 255, 0.44);
+  --lp-accent: #fbbf24;
+  --lp-glow-color: rgba(251, 191, 36, 0.42);
+  --lp-glow-strength: 18px;
+  --lp-shadow: 0 4px 24px rgba(0, 0, 0, 0.65);
+  --lp-backdrop-blur: 0px;
+  --lp-backdrop-color: transparent;
+  --lp-scale: 1;
+  --lp-opacity: 0.96;
+  --lp-max-width: 1080px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#overlay-root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent !important;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: var(--lp-font);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Browser Preview Only: simulated live wallpaper so user can visually inspect transparency */
+body.browser-preview {
+  background:
+    radial-gradient(circle at 22% 72%, rgba(217, 119, 6, 0.24) 0%, transparent 46%),
+    radial-gradient(circle at 78% 28%, rgba(14, 165, 233, 0.22) 0%, transparent 48%),
+    radial-gradient(circle at 52% 92%, rgba(15, 118, 110, 0.24) 0%, transparent 52%),
+    linear-gradient(155deg, #090d14 0%, #101824 52%, #0a1019 100%) !important;
+}
+
+.preview-wallpaper-orb {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.preview-wallpaper-orb::before,
+.preview-wallpaper-orb::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(88px);
+  opacity: 0.35;
+  animation: wpFloat 14s ease-in-out infinite alternate;
+}
+
+.preview-wallpaper-orb::before {
+  width: 44vw;
+  height: 44vw;
+  left: -8vw;
+  bottom: -14vw;
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.55), transparent 70%);
+}
+
+.preview-wallpaper-orb::after {
+  width: 40vw;
+  height: 40vw;
+  right: -6vw;
+  top: -12vw;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.5), transparent 70%);
+  animation-delay: -6s;
+}
+
+@keyframes wpFloat {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(4vw, -3vh, 0) scale(1.12);
+  }
+}
+
+.preview-toolbar {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(12, 16, 23, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(14px);
+  font-family: 'Be Vietnam Pro', sans-serif;
+  font-size: 12px;
+  color: rgba(248, 250, 252, 0.88);
+}
+
+.preview-toolbar button,
+.preview-toolbar a {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.preview-toolbar button:hover,
+.preview-toolbar a:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.preview-toolbar button.active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+}
+
+/* Transparent Canvas VFX Layer behind kinetic lyrics */
+.vfx-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Main Overlay Stage */
+.overlay-stage {
+  position: relative;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 28px;
+  opacity: var(--lp-opacity);
+  transition: opacity 0.25s ease;
+}
+
+/* Interactive Reposition Mode Frame (Ctrl+Shift+L) */
+.overlay-stage.reposition-mode {
+  border: 1.5px dashed rgba(248, 250, 252, 0.48);
+  border-radius: 18px;
+  background: rgba(10, 14, 22, 0.42);
+  backdrop-filter: blur(8px);
+  cursor: grab;
+}
+
+.overlay-stage.reposition-mode:active {
+  cursor: grabbing;
+}
+
+.reposition-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 20, 28, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-family: 'Be Vietnam Pro', sans-serif;
+  font-size: 12px;
+  color: #f8fafc;
+  white-space: nowrap;
+  z-index: 20;
+}
+
+.overlay-stage.reposition-mode .reposition-bar {
+  display: flex;
+}
+
+.reposition-btn {
+  border: none;
+  background: #f59e0b;
+  color: #0b0f17;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.reposition-btn:hover {
+  background: #fbbf24;
+}
+
+/* Kinetic Lyric Container */
+.lyric-shell {
+  position: relative;
+  width: 100%;
+  max-width: var(--lp-max-width);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px 28px 34px;
+  border-radius: 20px;
+  background: var(--lp-backdrop-color);
+  backdrop-filter: blur(var(--lp-backdrop-blur));
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.lyric-shell.align-left {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.lyric-shell.align-right {
+  align-items: flex-end;
+  text-align: right;
+}
+
+/* Outgoing ghost lyric line for smooth cinematic transitions */
+.lyric-ghost-line {
+  position: absolute;
+  top: 24px;
+  left: 28px;
+  right: 28px;
+  pointer-events: none;
+  font-family: var(--lp-font);
+  font-weight: var(--lp-weight);
+  font-size: calc(var(--lp-size) * 0.62 * var(--lp-scale));
+  letter-spacing: var(--lp-tracking);
+  text-transform: var(--lp-transform);
+  text-align: var(--lp-align);
+  color: var(--lp-secondary);
+  opacity: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  will-change: transform, opacity, filter;
+}
+
+/* Ultra-subtle track & genre indicator */
+.track-micro-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(8, 12, 18, 0.34);
+  font-family: var(--lp-font-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: rgba(248, 250, 252, 0.78);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  transition: opacity 0.25s ease;
+}
+
+.track-micro-bar.hidden {
+  display: none;
+}
+
+.genre-tag-pill {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--lp-accent);
+}
+
+.micro-sep {
+  opacity: 0.38;
+}
+
+.beat-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+
+.beat-bars span {
+  display: block;
+  width: 2.5px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--lp-accent);
+  transition: height 60ms linear;
+}
+
+/* Kinetic Current Lyric Line */
+.lyric-current-wrap {
+  width: 100%;
+  min-height: calc(var(--lp-size) * var(--lp-leading) * 1.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 900px;
+  transform: scale(var(--lp-scale));
+  transform-origin: center center;
+}
+
+.lyric-shell.align-left .lyric-current-wrap {
+  justify-content: flex-start;
+  transform-origin: left center;
+}
+
+.lyric-current-line {
+  font-family: var(--lp-font);
+  font-weight: var(--lp-weight);
+  font-size: var(--lp-size);
+  letter-spacing: var(--lp-tracking);
+  line-height: var(--lp-leading);
+  text-transform: var(--lp-transform);
+  text-align: var(--lp-align);
+  color: var(--lp-primary);
+  text-shadow:
+    var(--lp-shadow),
+    0 0 var(--lp-glow-strength) var(--lp-glow-color),
+    var(--lp-chroma-shadow, 0 0 0 transparent);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 0.28em;
+  row-gap: 0.08em;
+  transform-style: preserve-3d;
+  will-change: transform, opacity, filter;
+}
+
+.lyric-shell.align-left .lyric-current-line {
+  justify-content: flex-start;
+}
+
+/* Individual Kinetic Words */
+.lp-word {
+  position: relative;
+  display: inline-block;
+  color: var(--lp-secondary);
+  transition:
+    color 120ms ease,
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease;
+}
+
+.lp-word.passed {
+  color: var(--lp-primary);
+}
+
+.lp-word.active {
+  color: var(--lp-primary);
+}
+
+/* Word Highlight Mode: POP (Rap / Rock) */
+.mode-pop .lp-word.active {
+  color: var(--lp-accent);
+  transform: translateY(-3px) scale(1.07);
+  text-shadow:
+    var(--lp-shadow),
+    0 0 calc(var(--lp-glow-strength) * 1.45) var(--lp-glow-color);
+}
+
+/* Word Highlight Mode: GLOW (Ballad) */
+.mode-glow .lp-word {
+  transition:
+    color 280ms ease,
+    text-shadow 320ms ease,
+    opacity 280ms ease;
+}
+
+.mode-glow .lp-word.active {
+  color: #ffffff;
+  text-shadow:
+    0 0 calc(var(--lp-glow-strength) * 1.5) var(--lp-glow-color),
+    0 0 8px rgba(255, 255, 255, 0.65),
+    var(--lp-shadow);
+}
+
+/* Word Highlight Mode: KARAOKE — Liquid Sweep + Shimmer (EDM / V-Pop) */
+.mode-karaoke .lp-word {
+  color: var(--lp-secondary);
+}
+
+.mode-karaoke .lp-word.passed {
+  color: var(--lp-primary);
+  text-shadow:
+    var(--lp-shadow),
+    0 0 calc(var(--lp-glow-strength) * 0.65) var(--lp-glow-color);
+}
+
+.mode-karaoke .lp-word.active {
+  background-image: linear-gradient(
+    90deg,
+    var(--lp-accent) 0%,
+    #ffffff max(0%, calc(var(--word-progress, 0%) - 5%)),
+    var(--lp-accent) var(--word-progress, 0%),
+    var(--lp-secondary) min(100%, calc(var(--word-progress, 0%) + 12%)),
+    var(--lp-secondary) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  transform: translateY(-2px) scale(1.03);
+}
+
+/* Word Highlight Mode: UNDERLINE — Liquid Progress Underline (Chill / Lo-fi) */
+.mode-underline .lp-word::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  height: 2.5px;
+  width: 0%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--lp-accent), #ffffff);
+  box-shadow: 0 0 10px var(--lp-glow-color);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.mode-underline .lp-word.active {
+  color: #ffffff;
+  text-shadow:
+    0 0 calc(var(--lp-glow-strength) * 1.1) var(--lp-glow-color),
+    var(--lp-shadow);
+}
+
+.mode-underline .lp-word.active::after {
+  width: var(--word-progress, 0%);
+  opacity: 0.92;
+}
+
+/* Bass-Drop Glitch Slice Hit (Rap / EDM / Rock) */
+.lyric-current-line.glitch-hit {
+  animation: lpGlitchHit 135ms steps(2, end);
+}
+
+@keyframes lpGlitchHit {
+  0% {
+    transform: translate3d(var(--glitch-x, 4px), 0, 0) skewX(var(--glitch-skew, 3deg));
+    filter: brightness(1.16) contrast(1.08);
+  }
+  45% {
+    transform: translate3d(calc(var(--glitch-x, 4px) * -0.7), -1px, 0) skewX(calc(var(--glitch-skew, 3deg) * -0.6));
+    filter: brightness(1.08);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) skewX(0deg);
+    filter: brightness(1);
+  }
+}
+
+/* Instrumental Intro / Interlude Breathing Countdown Dots */
+.interlude-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 12px 22px;
+}
+
+.interlude-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: var(--lp-secondary);
+  opacity: 0.28;
+  will-change: transform, opacity;
+  transition: background-color 220ms ease, box-shadow 220ms ease;
+}
+
+.interlude-dot.lit {
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, var(--lp-accent) 72%);
+  box-shadow:
+    0 0 12px var(--lp-glow-color),
+    0 0 24px var(--lp-glow-color);
+}
+
+/* Upcoming Next Line */
+.lyric-next-line {
+  font-family: var(--lp-font-secondary);
+  font-size: calc(var(--lp-size) * 0.42 * var(--lp-scale));
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: var(--lp-secondary);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.72);
+  text-align: var(--lp-align);
+  min-height: 1.5em;
+  max-width: 88%;
+  opacity: 0.76;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.lyric-next-line.hidden {
+  display: none;
+}
+
+/* Empty / Waiting State */
+.lyric-idle {
+  font-family: var(--lp-font-secondary);
+  font-size: 16px;
+  font-weight: 500;
+  color: rgba(248, 250, 252, 0.62);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.8);
+  letter-spacing: 0.02em;
+}

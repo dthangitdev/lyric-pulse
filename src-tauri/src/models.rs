@@ -1,0 +1,227 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackSnapshot {
+    pub track_key: String,
+    pub raw_title: String,
+    pub raw_artist: String,
+    pub album: String,
+    pub clean_title: String,
+    pub clean_artist: String,
+    pub featured_artists: Vec<String>,
+    pub source_app: String,
+    pub is_playing: bool,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricCandidate {
+    pub id: String,
+    pub track_name: String,
+    pub artist_name: String,
+    pub album_name: String,
+    pub duration_sec: Option<f64>,
+    pub synced_lyrics: Option<String>,
+    pub plain_lyrics: Option<String>,
+    pub instrumental: bool,
+    pub score: f64,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenreInfo {
+    pub preset_id: String,
+    pub genre_label: String,
+    pub confidence: f32,
+    pub source: String,
+    pub raw_tags: Vec<String>,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioMetrics {
+    pub bass: f32,
+    pub mid: f32,
+    pub high: f32,
+    pub rms: f32,
+    pub beat_pulse: f32,
+    pub bpm: f32,
+    pub active: bool,
+    pub suggested_preset: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum PlacementMode {
+    DesktopLayer,
+    AlwaysOnTop,
+}
+
+impl Default for PlacementMode {
+    fn default() -> Self {
+        Self::DesktopLayer
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum OverlayAnchor {
+    BottomCenter,
+    Center,
+    TopCenter,
+    BottomLeft,
+    Custom,
+}
+
+impl Default for OverlayAnchor {
+    fn default() -> Self {
+        Self::BottomCenter
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfo {
+    pub index: usize,
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub is_primary: bool,
+}
+
+fn default_update_repo() -> String {
+    "dthangitdev/lyric-pulse".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    pub placement_mode: PlacementMode,
+    pub click_through: bool,
+    pub overlay_visible: bool,
+    pub active_preset_override: Option<String>,
+    pub global_offset_ms: i64,
+    pub scale: f32,
+    pub opacity: f32,
+    pub max_width_px: u32,
+    pub anchor: OverlayAnchor,
+    pub beat_reactivity: f32,
+    pub show_upcoming_line: bool,
+    pub show_track_badge: bool,
+    pub monitor_index: usize,
+    pub lastfm_api_key: String,
+    #[serde(default = "default_update_repo")]
+    pub update_repo: String,
+    pub demo_mode: bool,
+    pub overlay_x: Option<i32>,
+    pub overlay_y: Option<i32>,
+    pub overlay_width: u32,
+    pub overlay_height: u32,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            placement_mode: PlacementMode::DesktopLayer,
+            click_through: true,
+            overlay_visible: true,
+            active_preset_override: None,
+            global_offset_ms: 0,
+            scale: 1.0,
+            opacity: 0.96,
+            max_width_px: 1080,
+            anchor: OverlayAnchor::BottomCenter,
+            beat_reactivity: 1.0,
+            show_upcoming_line: true,
+            show_track_badge: true,
+            monitor_index: 0,
+            lastfm_api_key: String::new(),
+            update_repo: default_update_repo(),
+            demo_mode: false,
+            overlay_x: None,
+            overlay_y: None,
+            overlay_width: 1160,
+            overlay_height: 340,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePreset {
+    pub id: String,
+    pub name: String,
+    pub short_label: String,
+    pub description: String,
+    pub genre_tags: Vec<String>,
+    pub font_family: String,
+    pub secondary_font_family: String,
+    pub font_weight: u16,
+    pub font_size_px: u32,
+    pub letter_spacing: String,
+    pub line_height: f32,
+    pub text_transform: String,
+    pub text_align: String,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub accent_color: String,
+    pub glow_color: String,
+    pub glow_strength: f32,
+    pub shadow: String,
+    pub backdrop_blur: u32,
+    pub backdrop_color: String,
+    pub animation_style: String,
+    pub enter_duration_ms: u32,
+    pub bass_shake_px: f32,
+    pub bass_scale: f32,
+    pub beat_glow_boost: f32,
+    pub word_highlight_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackCacheEntry {
+    pub track_key: String,
+    pub offset_ms: i64,
+    pub selected_lyric_id: Option<String>,
+    pub locked_preset_id: Option<String>,
+    pub cached_genre: Option<GenreInfo>,
+    pub cached_lyrics: Option<Vec<LyricCandidate>>,
+    pub updated_at_epoch: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FullStatePayload {
+    pub track: Option<TrackSnapshot>,
+    pub candidates: Vec<LyricCandidate>,
+    pub selected_lyric_id: Option<String>,
+    pub track_offset_ms: i64,
+    pub genre: GenreInfo,
+    pub active_preset_id: String,
+    pub config: AppConfig,
+    pub presets: Vec<ThemePreset>,
+    pub monitors: Vec<MonitorInfo>,
+    pub lyrics_loading: bool,
+    pub status_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_notes: String,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub asset_name: Option<String>,
+}
