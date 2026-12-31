@@ -607,7 +607,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.2.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.2.1')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>

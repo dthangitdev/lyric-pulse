@@ -1,6 +1,6 @@
 [package]
 name = "lyric-pulse"
-version = "0.2.0"
+version = "0.2.1"
 description = "Desktop Genre-Aware Kinetic Lyric Overlay for Windows"
 authors = ["LyricPulse"]
 edition = "2021"

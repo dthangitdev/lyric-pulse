@@ -226,7 +226,7 @@ body.browser-preview {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 14px;
   padding: 18px 28px 34px;
   border-radius: 20px;
   background: var(--lp-backdrop-color);
@@ -377,24 +377,21 @@ body.browser-preview {
 /* Kinetic Current Lyric Line */
 .lyric-current-wrap {
   width: 100%;
-  min-height: calc(var(--lp-size) * var(--lp-leading) * 1.25);
+  min-height: calc(var(--lp-size) * var(--lp-leading) * var(--lp-scale) * 1.15);
   display: flex;
   align-items: center;
   justify-content: center;
   perspective: 900px;
-  transform: scale(var(--lp-scale));
-  transform-origin: center center;
 }
 
 .lyric-shell.align-left .lyric-current-wrap {
   justify-content: flex-start;
-  transform-origin: left center;
 }
 
 .lyric-current-line {
   font-family: var(--lp-font);
   font-weight: var(--lp-weight);
-  font-size: var(--lp-size);
+  font-size: calc(var(--lp-size) * var(--lp-scale));
   letter-spacing: var(--lp-tracking);
   line-height: var(--lp-leading);
   text-transform: var(--lp-transform);
@@ -608,14 +605,17 @@ body.browser-preview {
 /* Upcoming Next Line */
 .lyric-next-line {
   font-family: var(--lp-font-secondary);
-  font-size: calc(var(--lp-size) * 0.42 * var(--lp-scale));
+  font-size: calc(var(--lp-size) * 0.4 * var(--lp-scale));
   font-weight: 500;
   letter-spacing: 0.015em;
   color: var(--lp-secondary);
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.72);
   text-align: var(--lp-align);
-  min-height: 1.5em;
+  min-height: 1.4em;
   max-width: 88%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   opacity: 0.76;
   transition: opacity 0.25s ease, transform 0.25s ease;
 }

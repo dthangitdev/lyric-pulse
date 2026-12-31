@@ -321,8 +321,8 @@ export const bridge = {
       });
     }
     return {
-      currentVersion: '0.2.0',
-      latestVersion: '0.2.0',
+      currentVersion: '0.2.1',
+      latestVersion: '0.2.1',
       hasUpdate: false,
       releaseNotes: 'Chế độ Browser Preview không kiểm tra cài đặt Windows.',
       releaseUrl: 'https://github.com',

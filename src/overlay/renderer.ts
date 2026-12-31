@@ -243,9 +243,10 @@ export class OverlayRenderer {
     }
 
     const showCinematic = Boolean(state.config.cinematicMultiLine);
+    const showUpcoming = Boolean(state.config.showUpcomingLine);
     this.prevLineEl.classList.toggle('hidden', !showCinematic);
-    this.nextLineEl.classList.toggle('hidden', !state.config.showUpcomingLine && !showCinematic);
-    this.nextLine2El.classList.toggle('hidden', !showCinematic);
+    this.nextLineEl.classList.toggle('hidden', !showUpcoming);
+    this.nextLine2El.classList.toggle('hidden', !showCinematic || !showUpcoming);
 
     if (state.track) {
       const artistPart = state.track.cleanArtist ? `${state.track.cleanArtist} — ` : '';
