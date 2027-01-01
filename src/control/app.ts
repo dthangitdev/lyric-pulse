@@ -3,6 +3,7 @@ import type {
   AudioMetrics,
   FullStatePayload,
   OverlayAnchor,
+  PerfMetrics,
   PlacementMode,
   ThemePreset,
   UpdateCheckResult,
@@ -23,13 +24,16 @@ export class ControlApp {
   private updateInstalling = false;
   private updateResult: UpdateCheckResult | null = null;
   private updateError: string | null = null;
+  private previewLyricId: string | null = null;
+  private lastPerf: PerfMetrics | null = null;
   private demoRaf = 0;
 
-  // Live audio bar DOM refs for smooth 30fps updates without full re-render
+  // Live DOM refs for smooth updates without full re-render
   private bassBarEl: HTMLElement | null = null;
   private midBarEl: HTMLElement | null = null;
   private highBarEl: HTMLElement | null = null;
   private bpmEl: HTMLElement | null = null;
+  private perfReadoutEl: HTMLElement | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -51,6 +55,11 @@ export class ControlApp {
 
     await bridge.subscribeAudioMetrics((m) => {
       this.updateAudioBars(m);
+    });
+
+    await bridge.subscribePerfMetrics((p) => {
+      this.lastPerf = p;
+      this.updatePerfReadout(p);
     });
 
     // Smooth demo meter animation in browser preview or Demo Mode
@@ -88,6 +97,16 @@ export class ControlApp {
           : 'WASAPI Live'
         : 'Chờ âm thanh';
     }
+  }
+
+  private updatePerfReadout(p: PerfMetrics) {
+    if (!this.perfReadoutEl) return;
+    if (p.sleeping) {
+      this.perfReadoutEl.textContent = `Sleep Mode (0 FPS • 0 ms • 0 hạt)`;
+      return;
+    }
+    const memPart = p.memoryMb !== null ? ` • Heap ${p.memoryMb} MB` : '';
+    this.perfReadoutEl.textContent = `${p.fps}/${p.targetFps} FPS • ${p.frameTimeMs.toFixed(1)} ms • ${p.particles} hạt${memPart}`;
   }
 
   private render() {
@@ -185,6 +204,10 @@ export class ControlApp {
     this.midBarEl = this.root.querySelector('#meter-mid');
     this.highBarEl = this.root.querySelector('#meter-high');
     this.bpmEl = this.root.querySelector('#audio-bpm');
+    this.perfReadoutEl = this.root.querySelector('#perf-monitor-readout');
+    if (this.lastPerf) {
+      this.updatePerfReadout(this.lastPerf);
+    }
 
     this.bindEvents();
 
@@ -237,7 +260,7 @@ export class ControlApp {
             <div class="track-tags">
               ${t ? `<span class="tag">${this.esc(t.sourceApp || 'Media Session')}</span>` : ''}
               <span class="tag tag-accent">
-                Thể loại: ${this.esc(s.genre.genreLabel)} (${this.esc(s.genre.source)})
+                Thể loại: ${this.esc(s.genre.genreLabel)} (${Math.round((s.genre.confidence || 0) * 100)}% • ${this.esc(s.genre.source)})
               </span>
               ${
                 s.genre.locked
@@ -368,23 +391,47 @@ export class ControlApp {
             s.candidates.length === 0
               ? `<div class="panel-sub" style="padding:10px 4px;">Chưa có bản lyric nào. Phát một bài hát hoặc nhập tên bài để tìm trên LRCLIB.</div>`
               : s.candidates
-                  .map(
-                    (c) => `
-                  <button
-                    class="candidate-item ${c.id === s.selectedLyricId ? 'active' : ''}"
-                    data-lyric-id="${this.esc(c.id)}"
-                  >
-                    <div>
-                      <div class="cand-name">${this.esc(c.trackName)} — ${this.esc(c.artistName)}</div>
-                      <div class="cand-meta">${this.esc(c.albumName || c.source)} • ${formatDur(c.durationSec)}</div>
+                  .map((c) => {
+                    const isPreviewOpen = this.previewLyricId === c.id;
+                    const rawPreview = (c.syncedLyrics || c.plainLyrics || '')
+                      .split(/\r?\n/)
+                      .map((l) => l.replace(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g, '').trim())
+                      .filter(Boolean)
+                      .slice(0, 4)
+                      .join('\n');
+                    return `
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    <div style="display:flex;gap:6px;align-items:stretch;">
+                      <button
+                        class="candidate-item ${c.id === s.selectedLyricId ? 'active' : ''}"
+                        data-lyric-id="${this.esc(c.id)}"
+                        style="flex:1;"
+                      >
+                        <div>
+                          <div class="cand-name">${this.esc(c.trackName)} — ${this.esc(c.artistName)}</div>
+                          <div class="cand-meta">${this.esc(c.albumName || c.source)} • ${formatDur(c.durationSec)} • Điểm ${Math.round(c.score)}</div>
+                        </div>
+                        <div class="cand-badges">
+                          <span class="tag ${c.syncedLyrics ? 'tag-ok' : ''}">
+                            ${c.syncedLyrics ? 'Synced LRC' : 'Plain'}
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        class="btn btn-sm ${isPreviewOpen ? 'btn-active' : ''}"
+                        data-preview-lyric="${this.esc(c.id)}"
+                        title="Xem trước vài câu đầu trước khi chọn"
+                      >
+                        ${isPreviewOpen ? 'Đóng' : 'Xem'}
+                      </button>
                     </div>
-                    <div class="cand-badges">
-                      <span class="tag ${c.syncedLyrics ? 'tag-ok' : ''}">
-                        ${c.syncedLyrics ? 'Synced LRC' : 'Plain'}
-                      </span>
-                    </div>
-                  </button>`,
-                  )
+                    ${
+                      isPreviewOpen
+                        ? `<div class="msg-banner" style="margin-top:0;white-space:pre-line;font-size:12px;line-height:1.5;opacity:.9;">${this.esc(rawPreview || '(Không có nội dung xem trước)')}</div>`
+                        : ''
+                    }
+                  </div>`;
+                  })
                   .join('')
           }
         </div>
@@ -650,6 +697,27 @@ export class ControlApp {
         </div>
         <div class="setting-row">
           <div>
+            <div class="setting-label">Hiệu năng & Chất lượng đồ họa (Quality / Adaptive FPS)</div>
+            <div class="setting-desc">
+              Đo trực tiếp: <strong id="perf-monitor-readout">Đang đo FPS...</strong>
+            </div>
+          </div>
+          <div class="setting-control" style="flex-wrap:wrap;gap:10px;">
+            <div class="segmented">
+              <button data-quality="low" class="${(c.qualityPreset || 'high') === 'low' ? 'active' : ''}">Low</button>
+              <button data-quality="balanced" class="${(c.qualityPreset || 'high') === 'balanced' ? 'active' : ''}">Balanced</button>
+              <button data-quality="high" class="${(c.qualityPreset || 'high') === 'high' ? 'active' : ''}">High</button>
+              <button data-quality="ultra" class="${(c.qualityPreset || 'high') === 'ultra' ? 'active' : ''}">Ultra</button>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-adaptive-fps" type="checkbox" ${(c.adaptiveFps ?? true) ? 'checked' : ''} />
+              Adaptive FPS (60/30)
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
             <div class="setting-label">Chế độ Ngủ thông minh khi Pause (0% GPU/CPU)</div>
             <div class="setting-desc">Ngủ Canvas VFX sau khi tạm dừng nhạc hoặc tự ẩn hẳn Overlay để trả lại Live Wallpaper sạch sẽ</div>
           </div>
@@ -674,7 +742,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.4.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.5.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>
@@ -849,10 +917,18 @@ export class ControlApp {
       void bridge.setTrackOffset(0);
     });
 
-    // Alternate lyric selection
+    // Alternate lyric selection & preview
     this.root.querySelectorAll<HTMLButtonElement>('[data-lyric-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         void bridge.selectLyricCandidate(btn.dataset.lyricId!);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-preview-lyric]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.previewLyric!;
+        this.previewLyricId = this.previewLyricId === id ? null : id;
+        this.render();
       });
     });
 
@@ -1017,6 +1093,24 @@ export class ControlApp {
       void bridge.updateConfig({
         ...this.state.config,
         showTrackBadge: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.state) return;
+        void bridge.updateConfig({
+          ...this.state.config,
+          qualityPreset: btn.dataset.quality!,
+        });
+      });
+    });
+
+    this.root.querySelector<HTMLInputElement>('#chk-adaptive-fps')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        adaptiveFps: (ev.target as HTMLInputElement).checked,
       });
     });
 

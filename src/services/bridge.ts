@@ -2,6 +2,7 @@ import type {
   AppConfig,
   AudioMetrics,
   FullStatePayload,
+  PerfMetrics,
   ThemePreset,
   TrackSnapshot,
   UpdateCheckResult,
@@ -65,6 +66,7 @@ function createInitialBrowserState(): FullStatePayload {
 
 let browserState: FullStatePayload = createInitialBrowserState();
 const browserStateListeners = new Set<(state: FullStatePayload) => void>();
+const browserPerfListeners = new Set<(perf: PerfMetrics) => void>();
 
 function resolveActivePreset(state: FullStatePayload): string {
   if (state.config.activePresetOverride) {
@@ -90,6 +92,8 @@ if (bc) {
     if (ev.data?.type === 'state-updated' && ev.data.payload) {
       browserState = ev.data.payload as FullStatePayload;
       browserStateListeners.forEach((fn) => fn(browserState));
+    } else if (ev.data?.type === 'perf-metrics' && ev.data.payload) {
+      browserPerfListeners.forEach((fn) => fn(ev.data.payload as PerfMetrics));
     }
   };
 }
@@ -321,8 +325,8 @@ export const bridge = {
       });
     }
     return {
-      currentVersion: '0.4.0',
-      latestVersion: '0.4.0',
+      currentVersion: '0.5.0',
+      latestVersion: '0.5.0',
       hasUpdate: false,
       releaseNotes: 'Chế độ Browser Preview không kiểm tra cài đặt Windows.',
       releaseUrl: 'https://github.com',
@@ -398,5 +402,23 @@ export const bridge = {
       return listen<AudioMetrics>('audio-metrics', (ev) => cb(ev.payload));
     }
     return () => {};
+  },
+
+  async emitPerfMetrics(metrics: PerfMetrics): Promise<void> {
+    if (isTauriEnv()) {
+      const { emit } = await import('@tauri-apps/api/event');
+      await emit('perf-metrics', metrics);
+    } else {
+      bc?.postMessage({ type: 'perf-metrics', payload: metrics });
+    }
+  },
+
+  async subscribePerfMetrics(cb: (metrics: PerfMetrics) => void): Promise<() => void> {
+    if (isTauriEnv()) {
+      const { listen } = await import('@tauri-apps/api/event');
+      return listen<PerfMetrics>('perf-metrics', (ev) => cb(ev.payload));
+    }
+    browserPerfListeners.add(cb);
+    return () => browserPerfListeners.delete(cb);
   },
 };

@@ -378,6 +378,7 @@ body.browser-preview {
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--lp-accent);
+  transition: color 420ms ease;
 }
 
 .micro-sep {
@@ -434,6 +435,7 @@ body.browser-preview {
   row-gap: 0.08em;
   transform-style: preserve-3d;
   will-change: transform, opacity, filter;
+  transition: color 420ms ease, text-shadow 420ms ease;
 }
 
 .lyric-shell.align-left .lyric-current-line {

@@ -771,8 +771,9 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                 .inner
                 .lock()
                 .map(|g| {
-                    g.config.demo_mode
-                        || g.track.as_ref().map(|t| t.is_playing).unwrap_or(false)
+                    g.config.overlay_visible
+                        && (g.config.demo_mode
+                            || g.track.as_ref().map(|t| t.is_playing).unwrap_or(false))
                 })
                 .unwrap_or(false);
 
@@ -1035,12 +1036,17 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                                 return;
                             }
                             if !g.genre.locked {
-                                if genre_res.source != "default" {
-                                    g.store
-                                        .cache_genre(&snap_gen.track_key, genre_res.clone());
+                                // Low-confidence guard: only replace an already known genre if confidence >= 0.55
+                                if genre_res.confidence >= 0.55 || g.genre.source == "default" {
+                                    if genre_res.source != "default" {
+                                        g.store
+                                            .cache_genre(&snap_gen.track_key, genre_res.clone());
+                                    }
+                                    g.genre = genre_res;
+                                    Some(g.snapshot_payload())
+                                } else {
+                                    None
                                 }
-                                g.genre = genre_res;
-                                Some(g.snapshot_payload())
                             } else {
                                 None
                             }

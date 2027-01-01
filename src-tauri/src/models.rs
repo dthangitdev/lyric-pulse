@@ -117,6 +117,10 @@ fn default_sleep_minutes() -> u32 {
     5
 }
 
+fn default_quality_preset() -> String {
+    "high".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -156,6 +160,10 @@ pub struct AppConfig {
     pub auto_hide_on_pause: bool,
     #[serde(default = "default_sleep_minutes")]
     pub sleep_after_pause_min: u32,
+    #[serde(default = "default_true")]
+    pub adaptive_fps: bool,
+    #[serde(default = "default_quality_preset")]
+    pub quality_preset: String,
     pub demo_mode: bool,
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
@@ -191,6 +199,8 @@ impl Default for AppConfig {
             font_family_override: String::new(),
             auto_hide_on_pause: false,
             sleep_after_pause_min: default_sleep_minutes(),
+            adaptive_fps: true,
+            quality_preset: default_quality_preset(),
             demo_mode: false,
             overlay_x: None,
             overlay_y: None,

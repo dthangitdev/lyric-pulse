@@ -50,6 +50,17 @@ export type PlacementMode = 'desktopLayer' | 'alwaysOnTop';
 export type OverlayAnchor = 'bottomCenter' | 'center' | 'topCenter' | 'bottomLeft' | 'custom';
 export type VisualizerStyle = 'auto' | 'bars' | 'silk' | 'halo' | 'off';
 export type WordHighlightOverride = 'auto' | 'karaoke' | 'pop' | 'glow' | 'underline';
+export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra';
+
+export interface PerfMetrics {
+  fps: number;
+  targetFps: number;
+  frameTimeMs: number;
+  particles: number;
+  sleeping: boolean;
+  quality: string;
+  memoryMb: number | null;
+}
 
 export interface MonitorInfo {
   index: number;
@@ -87,6 +98,8 @@ export interface AppConfig {
   fontFamilyOverride: string;
   autoHideOnPause: boolean;
   sleepAfterPauseMin: number;
+  adaptiveFps: boolean;
+  qualityPreset: QualityPreset | string;
   demoMode: boolean;
   overlayX: number | null;
   overlayY: number | null;

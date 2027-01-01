@@ -99,13 +99,26 @@ pub fn apply_overlay_geometry(
 
     let (x, y) = match config.anchor {
         OverlayAnchor::Custom => {
-            let cx = config
-                .overlay_x
-                .unwrap_or(mon.x + (mon.width - width as i32) / 2);
-            let cy = config
-                .overlay_y
-                .unwrap_or(mon.y + mon.height - height as i32 - 84);
-            (cx, cy)
+            let fallback_x = mon.x + (mon.width - width as i32) / 2;
+            let fallback_y = mon.y + mon.height - height as i32 - 84;
+            let cx = config.overlay_x.unwrap_or(fallback_x);
+            let cy = config.overlay_y.unwrap_or(fallback_y);
+
+            // Multi-monitor / resolution resilience: verify saved custom coordinates intersect
+            // at least one currently connected monitor; otherwise clamp back onto selected monitor.
+            let is_on_any_monitor = monitors.iter().any(|m| {
+                let right = cx + width as i32;
+                let bottom = cy + height as i32;
+                right > m.x + 80
+                    && cx < m.x + m.width - 80
+                    && bottom > m.y + 60
+                    && cy < m.y + m.height - 60
+            });
+            if is_on_any_monitor {
+                (cx, cy)
+            } else {
+                (fallback_x, fallback_y)
+            }
         }
         OverlayAnchor::BottomCenter => (
             mon.x + (mon.width - width as i32) / 2,

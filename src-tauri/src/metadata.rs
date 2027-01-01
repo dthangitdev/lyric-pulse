@@ -8,6 +8,36 @@ pub struct CleanedMetadata {
     pub featured_artists: Vec<String>,
     pub track_key: String,
     pub title_genre_hints: Vec<String>,
+    pub track_version: String,
+}
+
+/// Detects the song version (original, remix, live, acoustic, sped_up, slowed)
+/// so lyric search & per-version cache never confuse different arrangements.
+pub fn detect_track_version(text: &str) -> &'static str {
+    let lower = text.to_lowercase();
+    if lower.contains("sped up") || lower.contains("speed up") || lower.contains("nightcore") {
+        "sped_up"
+    } else if lower.contains("slowed") || lower.contains("reverb") || lower.contains("chopped") {
+        "slowed"
+    } else if lower.contains("remix")
+        || lower.contains("vinahouse")
+        || lower.contains("club mix")
+        || lower.contains("edm ver")
+        || lower.contains("bootleg")
+    {
+        "remix"
+    } else if lower.contains("acoustic") || lower.contains("unplugged") || lower.contains("piano ver")
+    {
+        "acoustic"
+    } else if lower.contains("live")
+        || lower.contains("concert")
+        || lower.contains("stage")
+        || lower.contains("fancam")
+    {
+        "live"
+    } else {
+        "original"
+    }
 }
 
 struct CleanerPatterns {
@@ -116,6 +146,7 @@ pub fn clean_track_metadata(raw_title: &str, raw_artist: &str, source_app: &str)
     let p = patterns();
     let combined_raw = format!("{} {}", raw_title, raw_artist);
     let title_genre_hints = extract_title_genre_hints(&combined_raw);
+    let track_version = detect_track_version(&combined_raw).to_string();
 
     let mut title = raw_title.trim().to_string();
     let mut artist = raw_artist.trim().to_string();
@@ -253,7 +284,11 @@ pub fn clean_track_metadata(raw_title: &str, raw_artist: &str, source_app: &str)
         .replace_all(&title.to_lowercase(), "_")
         .trim_matches('_')
         .to_string();
-    let track_key = format!("{}::{}", norm_artist, norm_title);
+    let track_key = if track_version == "original" {
+        format!("{}::{}", norm_artist, norm_title)
+    } else {
+        format!("{}::{}::{}", norm_artist, norm_title, track_version)
+    };
 
     CleanedMetadata {
         clean_title: title,
@@ -261,6 +296,7 @@ pub fn clean_track_metadata(raw_title: &str, raw_artist: &str, source_app: &str)
         featured_artists: featured,
         track_key,
         title_genre_hints,
+        track_version,
     }
 }
 
@@ -324,5 +360,22 @@ mod tests {
         );
         assert_eq!(res.clean_artist, "MONO");
         assert_eq!(res.clean_title, "Sandwich & Story");
+        assert_eq!(res.track_version, "original");
+    }
+
+    #[test]
+    fn detects_track_versions_and_separates_cache_keys() {
+        let orig = clean_track_metadata("Nàng Thơ", "Hoàng Dũng", "Spotify.exe");
+        let remix = clean_track_metadata("Nàng Thơ (Vinahouse Remix)", "Hoàng Dũng", "chrome.exe");
+        let live = clean_track_metadata("Nàng Thơ (Live at Concert)", "Hoàng Dũng", "chrome.exe");
+        let sped = clean_track_metadata("Nàng Thơ (Sped Up)", "Hoàng Dũng", "chrome.exe");
+        let slowed = clean_track_metadata("Nàng Thơ (Slowed + Reverb)", "Hoàng Dũng", "chrome.exe");
+        assert_eq!(orig.track_version, "original");
+        assert_eq!(remix.track_version, "remix");
+        assert_eq!(live.track_version, "live");
+        assert_eq!(sped.track_version, "sped_up");
+        assert_eq!(slowed.track_version, "slowed");
+        assert_ne!(orig.track_key, remix.track_key);
+        assert_ne!(remix.track_key, slowed.track_key);
     }
 }

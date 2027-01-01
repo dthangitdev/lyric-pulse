@@ -36,7 +36,6 @@ interface GlitchSlice {
   color: string;
 }
 
-const MAX_PARTICLES = 60;
 const BAR_COUNT = 28;
 
 export class OverlayVfxCanvas {
@@ -44,6 +43,10 @@ export class OverlayVfxCanvas {
   private ctx: CanvasRenderingContext2D;
   private width = 1160;
   private height = 340;
+  private renderScale = 1;
+  private maxParticles = 64;
+  private allowShockwaves = true;
+  private quality = 'high';
 
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
@@ -67,6 +70,37 @@ export class OverlayVfxCanvas {
     window.addEventListener('resize', () => this.resize());
   }
 
+  public setQuality(quality: string) {
+    if (this.quality === quality) return;
+    this.quality = quality;
+    if (quality === 'low') {
+      this.maxParticles = 18;
+      this.allowShockwaves = false;
+      this.renderScale = 0.75;
+    } else if (quality === 'balanced') {
+      this.maxParticles = 40;
+      this.allowShockwaves = true;
+      this.renderScale = 1;
+    } else if (quality === 'ultra') {
+      this.maxParticles = 96;
+      this.allowShockwaves = true;
+      this.renderScale = Math.min(window.devicePixelRatio || 1, 1.5);
+    } else {
+      // high (default)
+      this.maxParticles = 64;
+      this.allowShockwaves = true;
+      this.renderScale = 1;
+    }
+    if (this.particles.length > this.maxParticles) {
+      this.particles.length = this.maxParticles;
+    }
+    this.resize();
+  }
+
+  public getParticleCount(): number {
+    return this.particles.length;
+  }
+
   public clear() {
     this.particles.length = 0;
     this.shockwaves.length = 0;
@@ -79,17 +113,16 @@ export class OverlayVfxCanvas {
   }
 
   public resize() {
-    // Keep VFX canvas at 1x CSS resolution for butter-smooth 60fps on transparent WebView2
     const rect = this.canvas.getBoundingClientRect();
     this.width = Math.max(320, Math.round(rect.width || window.innerWidth));
     this.height = Math.max(180, Math.round(rect.height || window.innerHeight));
-    this.canvas.width = this.width;
-    this.canvas.height = this.height;
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.canvas.width = Math.round(this.width * this.renderScale);
+    this.canvas.height = Math.round(this.height * this.renderScale);
+    this.ctx.setTransform(this.renderScale, 0, 0, this.renderScale, 0, 0);
   }
 
   private pushParticle(p: Particle) {
-    if (this.particles.length >= MAX_PARTICLES) {
+    if (this.particles.length >= this.maxParticles) {
       this.particles.shift();
     }
     this.particles.push(p);
@@ -243,15 +276,17 @@ export class OverlayVfxCanvas {
     const style = preset.animationStyle;
 
     if (style === 'slam' || style === 'impact' || style === 'pulse') {
-      this.shockwaves.push({
-        x: cx,
-        y: cy,
-        radius: 26,
-        maxRadius: Math.min(this.width * 0.42, 360),
-        alpha: 0.42 * Math.min(1.2, intensity),
-        color: preset.accentColor,
-        lineWidth: style === 'pulse' ? 2.4 : 3.2,
-      });
+      if (this.allowShockwaves) {
+        this.shockwaves.push({
+          x: cx,
+          y: cy,
+          radius: 26,
+          maxRadius: Math.min(this.width * 0.42, 360),
+          alpha: 0.42 * Math.min(1.2, intensity),
+          color: preset.accentColor,
+          lineWidth: style === 'pulse' ? 2.4 : 3.2,
+        });
+      }
 
       const count = Math.round(12 * Math.min(1.3, intensity));
       for (let i = 0; i < count; i++) {
@@ -341,6 +376,7 @@ export class OverlayVfxCanvas {
 
     // 2. Beat-triggered shockwave & embers for high-energy genres
     if (
+      this.allowShockwaves &&
       (style === 'slam' || style === 'pulse' || style === 'impact') &&
       pulse > 0.42 &&
       nowMs - this.lastShockwaveMs > 290

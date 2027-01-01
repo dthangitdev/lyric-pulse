@@ -1,3 +1,4 @@
+use crate::metadata::detect_track_version;
 use crate::models::LyricCandidate;
 use reqwest::Client;
 use serde::Deserialize;
@@ -103,6 +104,17 @@ pub fn score_candidate(
     // from a completely different artist (e.g. an English track sharing a short title like "IDK") win.
     if !query_artist.is_empty() && !query_title.is_empty() && best_artist == 0.0 {
         score -= 48.0;
+    }
+
+    // Version-aware scoring: prevent Remix / Live / Acoustic / Sped Up / Slowed mismatches
+    let query_ver = detect_track_version(&format!("{} {}", query_title, query_artist));
+    let rec_ver = detect_track_version(&format!("{} {}", rec_title, rec_artist));
+    if query_ver == rec_ver {
+        if query_ver != "original" {
+            score += 14.0;
+        }
+    } else {
+        score -= 26.0;
     }
 
     if target_duration_ms > 10_000 {
@@ -522,6 +534,34 @@ mod tests {
             wrong_english < 30.0,
             "Expected unrelated English artist to be penalized below threshold, got {}",
             wrong_english
+        );
+    }
+
+    #[test]
+    fn penalizes_version_mismatch_remix_vs_original() {
+        let exact_orig = score_candidate(
+            "Nàng Thơ",
+            "Hoàng Dũng",
+            Some(254.0),
+            true,
+            "Nàng Thơ",
+            "Hoàng Dũng",
+            254_000,
+        );
+        let remix_candidate = score_candidate(
+            "Nàng Thơ (Remix)",
+            "Hoàng Dũng",
+            Some(254.0),
+            true,
+            "Nàng Thơ",
+            "Hoàng Dũng",
+            254_000,
+        );
+        assert!(
+            exact_orig > remix_candidate + 20.0,
+            "Expected original ({}) to clearly outrank remix ({})",
+            exact_orig,
+            remix_candidate
         );
     }
 }

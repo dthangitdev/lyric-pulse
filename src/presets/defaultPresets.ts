@@ -26,6 +26,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   fontFamilyOverride: '',
   autoHideOnPause: false,
   sleepAfterPauseMin: 5,
+  adaptiveFps: true,
+  qualityPreset: 'high',
   demoMode: false,
   overlayX: null,
   overlayY: null,

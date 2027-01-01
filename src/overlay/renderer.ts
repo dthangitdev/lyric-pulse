@@ -60,6 +60,11 @@ export class OverlayRenderer {
   private rafId = 0;
   private pausedSinceMs: number | null = null;
   private isSleeping = false;
+  private lastRenderPerf = 0;
+  private perfFrames = 0;
+  private perfWindowStart = performance.now();
+  private perfFrameTimeAccum = 0;
+  private currentTargetFps = 60;
   private demoStartTimeMs = performance.now();
   private currentDemoTrackId = DEMO_TRACKS[0].id;
 
@@ -197,10 +202,11 @@ export class OverlayRenderer {
     };
     this.activePreset = preset;
 
-    // Reposition mode frame, Cinematic 3-line mode & Adaptive Glass Pill backdrop
+    // Reposition mode frame, Cinematic 3-line mode, Glass Pill & Quality Preset
     this.stageEl.classList.toggle('reposition-mode', !state.config.clickThrough);
     this.shellEl.classList.toggle('cinematic-mode', Boolean(state.config.cinematicMultiLine));
     this.shellEl.classList.toggle('glass-pill', Boolean(state.config.glassBackdrop));
+    this.vfx.setQuality(state.config.qualityPreset || 'high');
     this.syncPlaybackSleepState();
 
     // Apply CSS variables from effective Theme Preset + user config
@@ -319,13 +325,58 @@ export class OverlayRenderer {
         return;
       }
       this.rafId = requestAnimationFrame(tick);
+
+      // Adaptive FPS throttling (60 FPS active / 30 FPS calm or Low quality)
+      const quality = this.state?.config.qualityPreset || 'high';
+      const adaptive = this.state?.config.adaptiveFps ?? true;
+      const isCalm =
+        !this.audio.active || (this.audio.rms < 0.08 && this.audio.beatPulse < 0.16 && !this.isInterludeActive);
+      const targetFps = quality === 'low' || (adaptive && isCalm) ? 30 : 60;
+      this.currentTargetFps = targetFps;
+
+      if (targetFps === 30 && nowPerf - this.lastRenderPerf < 31) {
+        return;
+      }
+      this.lastRenderPerf = nowPerf;
+
+      const t0 = performance.now();
       this.renderFrame(nowPerf);
+      const dtMs = performance.now() - t0;
+
+      this.perfFrames++;
+      this.perfFrameTimeAccum += dtMs;
+      const elapsed = nowPerf - this.perfWindowStart;
+      if (elapsed >= 1000) {
+        const fps = Math.round((this.perfFrames * 1000) / elapsed);
+        const avgMs = Number((this.perfFrameTimeAccum / Math.max(1, this.perfFrames)).toFixed(2));
+        const memInfo = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+        const memoryMb = memInfo ? Math.round(memInfo.usedJSHeapSize / (1024 * 1024)) : null;
+        void bridge.emitPerfMetrics({
+          fps,
+          targetFps: this.currentTargetFps,
+          frameTimeMs: avgMs,
+          particles: this.vfx.getParticleCount(),
+          sleeping: false,
+          quality,
+          memoryMb,
+        });
+        this.perfFrames = 0;
+        this.perfFrameTimeAccum = 0;
+        this.perfWindowStart = nowPerf;
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
   private syncPlaybackSleepState() {
     if (!this.state) return;
+
+    // Smart Sleep immediately when overlay is hidden (Ctrl+Shift+H or Tray)
+    if (!this.state.config.overlayVisible) {
+      this.enterSleepMode(false);
+      return;
+    }
+
     const isActive =
       !this.state.config.clickThrough ||
       this.state.config.demoMode ||
@@ -370,6 +421,15 @@ export class OverlayRenderer {
       this.stageEl.classList.add('is-sleeping');
       this.stageEl.classList.remove('is-auto-hidden');
     }
+    void bridge.emitPerfMetrics({
+      fps: 0,
+      targetFps: 0,
+      frameTimeMs: 0,
+      particles: 0,
+      sleeping: true,
+      quality: this.state?.config.qualityPreset || 'high',
+      memoryMb: null,
+    });
   }
 
   public destroy() {
