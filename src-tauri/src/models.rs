@@ -283,3 +283,10 @@ pub struct UpdateCheckResult {
     pub download_url: Option<String>,
     pub asset_name: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessStats {
+    pub cpu_percent: f32,
+    pub memory_mb: f32,
+}

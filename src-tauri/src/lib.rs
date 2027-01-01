@@ -14,7 +14,7 @@ use crate::genre::{classify_from_audio, detect_genre};
 use crate::lrc::fetch_lrclib_candidates;
 use crate::models::{
     AppConfig, AudioMetrics, FullStatePayload, GenreInfo, LyricCandidate, MonitorInfo,
-    OverlayAnchor, PlacementMode, ThemePreset, TrackSnapshot, UpdateCheckResult,
+    OverlayAnchor, PlacementMode, ProcessStats, ThemePreset, TrackSnapshot, UpdateCheckResult,
 };
 use crate::presets::{default_presets, load_presets, save_presets};
 use std::path::PathBuf;
@@ -431,6 +431,11 @@ fn refresh_monitors(
     };
     emit_full_state(&app, &payload);
     Ok(payload)
+}
+
+#[tauri::command]
+fn get_process_stats() -> ProcessStats {
+    win_overlay::sample_process_stats()
 }
 
 #[tauri::command]
@@ -926,6 +931,13 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
 
                     if let Some(ref cg) = cached_genre {
                         g.genre = cg.clone();
+                    } else {
+                        // Reset previous track's genre lock & source so the new track is always classified freshly
+                        g.genre.locked = false;
+                        g.genre.confidence = 0.0;
+                        g.genre.source = "pending".to_string();
+                        g.genre.genre_label = "Đang nhận diện thể loại...".to_string();
+                        g.genre.raw_tags.clear();
                     }
 
                     let payload = g.snapshot_payload();
@@ -1037,7 +1049,10 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                             }
                             if !g.genre.locked {
                                 // Low-confidence guard: only replace an already known genre if confidence >= 0.55
-                                if genre_res.confidence >= 0.55 || g.genre.source == "default" {
+                                if genre_res.confidence >= 0.55
+                                    || g.genre.source == "default"
+                                    || g.genre.source == "pending"
+                                {
                                     if genre_res.source != "default" {
                                         g.store
                                             .cache_genre(&snap_gen.track_key, genre_res.clone());
@@ -1139,6 +1154,7 @@ pub fn run() {
             open_control_window,
             refresh_monitors,
             apply_demo_snapshot,
+            get_process_stats,
             check_for_updates,
             download_and_install_update,
         ])

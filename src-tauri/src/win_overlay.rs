@@ -1,5 +1,20 @@
-use crate::models::{AppConfig, MonitorInfo, OverlayAnchor, PlacementMode};
+use crate::models::{AppConfig, MonitorInfo, OverlayAnchor, PlacementMode, ProcessStats};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+
+/// Samples current LyricPulse process CPU% and Working Set RAM (MB).
+pub fn sample_process_stats() -> ProcessStats {
+    #[cfg(target_os = "windows")]
+    {
+        win32_impl::sample_process_stats()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        ProcessStats {
+            cpu_percent: 0.0,
+            memory_mb: 0.0,
+        }
+    }
+}
 
 /// Holds the Windows named mutex for the lifetime of the app so only one overlay can run at a time.
 pub struct SingleInstanceGuard {
@@ -148,12 +163,74 @@ mod win32_impl {
     use std::os::windows::ffi::OsStringExt;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{
-        GetLastError, BOOL, ERROR_ALREADY_EXISTS, HWND, LPARAM, RECT,
+        GetLastError, BOOL, ERROR_ALREADY_EXISTS, FILETIME, HWND, LPARAM, RECT,
     };
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
     };
-    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{
+        CreateMutexW, GetCurrentProcess, GetProcessTimes,
+    };
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    struct CpuSample {
+        proc_100ns: u64,
+        wall: Instant,
+    }
+
+    static LAST_CPU: Mutex<Option<CpuSample>> = Mutex::new(None);
+
+    fn filetime_to_u64(ft: FILETIME) -> u64 {
+        ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
+    }
+
+    pub fn sample_process_stats() -> ProcessStats {
+        unsafe {
+            let handle = GetCurrentProcess();
+
+            let mut mem_mb = 0.0f32;
+            let mut pmc = PROCESS_MEMORY_COUNTERS::default();
+            pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            if GetProcessMemoryInfo(handle, &mut pmc, pmc.cb).is_ok() {
+                mem_mb = (pmc.WorkingSetSize as f64 / (1024.0 * 1024.0)) as f32;
+            }
+
+            let mut creation = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            let mut cpu_pct = 0.0f32;
+
+            if GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user).is_ok() {
+                let proc_100ns = filetime_to_u64(kernel) + filetime_to_u64(user);
+                let now = Instant::now();
+                let cpus = std::thread::available_parallelism()
+                    .map(|n| n.get() as f64)
+                    .unwrap_or(4.0);
+
+                if let Ok(mut guard) = LAST_CPU.lock() {
+                    if let Some(prev) = guard.as_ref() {
+                        let dt_100ns = now.duration_since(prev.wall).as_secs_f64() * 10_000_000.0;
+                        if dt_100ns > 1_000_000.0 && proc_100ns >= prev.proc_100ns {
+                            let dp = (proc_100ns - prev.proc_100ns) as f64;
+                            cpu_pct = ((dp / (dt_100ns * cpus)) * 100.0).clamp(0.0, 100.0) as f32;
+                        }
+                    }
+                    *guard = Some(CpuSample {
+                        proc_100ns,
+                        wall: now,
+                    });
+                }
+            }
+
+            ProcessStats {
+                cpu_percent: (cpu_pct * 10.0).round() / 10.0,
+                memory_mb: (mem_mb * 10.0).round() / 10.0,
+            }
+        }
+    }
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
         ShowWindow, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,

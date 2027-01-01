@@ -3,6 +3,7 @@ import type {
   AudioMetrics,
   FullStatePayload,
   PerfMetrics,
+  ProcessStats,
   ThemePreset,
   TrackSnapshot,
   UpdateCheckResult,
@@ -325,8 +326,8 @@ export const bridge = {
       });
     }
     return {
-      currentVersion: '0.5.0',
-      latestVersion: '0.5.0',
+      currentVersion: '0.5.1',
+      latestVersion: '0.5.1',
       hasUpdate: false,
       releaseNotes: 'Chế độ Browser Preview không kiểm tra cài đặt Windows.',
       releaseUrl: 'https://github.com',
@@ -411,6 +412,17 @@ export const bridge = {
     } else {
       bc?.postMessage({ type: 'perf-metrics', payload: metrics });
     }
+  },
+
+  async getProcessStats(): Promise<ProcessStats> {
+    if (isTauriEnv()) {
+      return tauriInvoke<ProcessStats>('get_process_stats');
+    }
+    const memInfo = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    return {
+      cpuPercent: 0,
+      memoryMb: memInfo ? Math.round((memInfo.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : 0,
+    };
   },
 
   async subscribePerfMetrics(cb: (metrics: PerfMetrics) => void): Promise<() => void> {

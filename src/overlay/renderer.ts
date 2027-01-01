@@ -334,7 +334,9 @@ export class OverlayRenderer {
       const targetFps = quality === 'low' || (adaptive && isCalm) ? 30 : 60;
       this.currentTargetFps = targetFps;
 
-      if (targetFps === 30 && nowPerf - this.lastRenderPerf < 31) {
+      // Enforce frame pacing for BOTH 60 FPS (prevents 120/144/240Hz over-rendering) and 30 FPS
+      const minIntervalMs = targetFps === 30 ? 31.5 : 15.2;
+      if (nowPerf - this.lastRenderPerf < minIntervalMs) {
         return;
       }
       this.lastRenderPerf = nowPerf;

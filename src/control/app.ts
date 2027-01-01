@@ -5,6 +5,7 @@ import type {
   OverlayAnchor,
   PerfMetrics,
   PlacementMode,
+  ProcessStats,
   ThemePreset,
   UpdateCheckResult,
 } from '../types';
@@ -26,6 +27,8 @@ export class ControlApp {
   private updateError: string | null = null;
   private previewLyricId: string | null = null;
   private lastPerf: PerfMetrics | null = null;
+  private lastProcStats: ProcessStats | null = null;
+  private procStatsTimer: number | null = null;
   private demoRaf = 0;
 
   // Live DOM refs for smooth updates without full re-render
@@ -59,8 +62,21 @@ export class ControlApp {
 
     await bridge.subscribePerfMetrics((p) => {
       this.lastPerf = p;
-      this.updatePerfReadout(p);
+      this.updatePerfReadout();
     });
+
+    // Poll real OS process CPU% and Working Set RAM every 2 seconds while Control Center is open
+    const pollStats = async () => {
+      if (document.hidden) return;
+      try {
+        this.lastProcStats = await bridge.getProcessStats();
+        this.updatePerfReadout();
+      } catch {
+        // Ignore transient IPC errors
+      }
+    };
+    void pollStats();
+    this.procStatsTimer = window.setInterval(() => void pollStats(), 2000);
 
     // Smooth demo meter animation in browser preview or Demo Mode
     const loop = (now: number) => {
@@ -77,6 +93,10 @@ export class ControlApp {
 
   public destroy() {
     cancelAnimationFrame(this.demoRaf);
+    if (this.procStatsTimer !== null) {
+      window.clearInterval(this.procStatsTimer);
+      this.procStatsTimer = null;
+    }
   }
 
   private syncJsonDraft() {
@@ -99,14 +119,27 @@ export class ControlApp {
     }
   }
 
-  private updatePerfReadout(p: PerfMetrics) {
+  private updatePerfReadout() {
     if (!this.perfReadoutEl) return;
-    if (p.sleeping) {
-      this.perfReadoutEl.textContent = `Sleep Mode (0 FPS • 0 ms • 0 hạt)`;
+    const p = this.lastPerf;
+    const ps = this.lastProcStats;
+    const procPart =
+      ps && (ps.memoryMb > 0 || ps.cpuPercent > 0)
+        ? ` • CPU ${ps.cpuPercent.toFixed(1)}% • RAM ${ps.memoryMb.toFixed(1)} MB`
+        : '';
+
+    if (!p) {
+      if (procPart) {
+        this.perfReadoutEl.textContent = procPart.replace(/^ • /, '');
+      }
       return;
     }
-    const memPart = p.memoryMb !== null ? ` • Heap ${p.memoryMb} MB` : '';
-    this.perfReadoutEl.textContent = `${p.fps}/${p.targetFps} FPS • ${p.frameTimeMs.toFixed(1)} ms • ${p.particles} hạt${memPart}`;
+    if (p.sleeping) {
+      this.perfReadoutEl.textContent = `Sleep Mode (0 FPS • 0 ms • 0 hạt${procPart})`;
+      return;
+    }
+    const heapPart = !ps && p.memoryMb !== null ? ` • Heap ${p.memoryMb} MB` : '';
+    this.perfReadoutEl.textContent = `${p.fps}/${p.targetFps} FPS • ${p.frameTimeMs.toFixed(1)} ms • ${p.particles} hạt${procPart}${heapPart}`;
   }
 
   private render() {
@@ -205,9 +238,7 @@ export class ControlApp {
     this.highBarEl = this.root.querySelector('#meter-high');
     this.bpmEl = this.root.querySelector('#audio-bpm');
     this.perfReadoutEl = this.root.querySelector('#perf-monitor-readout');
-    if (this.lastPerf) {
-      this.updatePerfReadout(this.lastPerf);
-    }
+    this.updatePerfReadout();
 
     this.bindEvents();
 
@@ -742,7 +773,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.5.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.5.1')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>

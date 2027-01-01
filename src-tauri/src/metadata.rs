@@ -12,28 +12,41 @@ pub struct CleanedMetadata {
 }
 
 /// Detects the song version (original, remix, live, acoustic, sped_up, slowed)
-/// so lyric search & per-version cache never confuse different arrangements.
+/// using strict word boundaries & version labels so words like "Alive" or "Deliver" never false-match.
 pub fn detect_track_version(text: &str) -> &'static str {
-    let lower = text.to_lowercase();
-    if lower.contains("sped up") || lower.contains("speed up") || lower.contains("nightcore") {
+    struct VersionPatterns {
+        sped_up: Regex,
+        slowed: Regex,
+        remix: Regex,
+        acoustic: Regex,
+        live: Regex,
+    }
+    static VP: OnceLock<VersionPatterns> = OnceLock::new();
+    let vp = VP.get_or_init(|| VersionPatterns {
+        sped_up: Regex::new(r"(?i)\b(sped\s*up|speed\s*up|nightcore)\b").unwrap(),
+        slowed: Regex::new(r"(?i)\b(slowed(\s*\+?\s*(and\s+)?reverb)?|chopped\s*(and|&|\+)?\s*screwed)\b")
+            .unwrap(),
+        remix: Regex::new(r"(?i)\b(remix|vinahouse|club\s*mix|edm\s*ver(sion)?|bootleg|mashup)\b")
+            .unwrap(),
+        acoustic: Regex::new(
+            r"(?i)\b(acoustic|unplugged|piano\s*ver(sion)?|guitar\s*ver(sion)?)\b",
+        )
+        .unwrap(),
+        live: Regex::new(
+            r"(?i)(\b(live\s+(at|in|from|on|session|version|ver\.?|performance|concert|stage)|concert\s+ver(sion)?|fancam)\b|[\(\[\{]\s*live\s*[\)\]\}]|\s[-–—|]\s*live\b)",
+        )
+        .unwrap(),
+    });
+
+    if vp.sped_up.is_match(text) {
         "sped_up"
-    } else if lower.contains("slowed") || lower.contains("reverb") || lower.contains("chopped") {
+    } else if vp.slowed.is_match(text) {
         "slowed"
-    } else if lower.contains("remix")
-        || lower.contains("vinahouse")
-        || lower.contains("club mix")
-        || lower.contains("edm ver")
-        || lower.contains("bootleg")
-    {
+    } else if vp.remix.is_match(text) {
         "remix"
-    } else if lower.contains("acoustic") || lower.contains("unplugged") || lower.contains("piano ver")
-    {
+    } else if vp.acoustic.is_match(text) {
         "acoustic"
-    } else if lower.contains("live")
-        || lower.contains("concert")
-        || lower.contains("stage")
-        || lower.contains("fancam")
-    {
+    } else if vp.live.is_match(text) {
         "live"
     } else {
         "original"
@@ -377,5 +390,13 @@ mod tests {
         assert_eq!(slowed.track_version, "slowed");
         assert_ne!(orig.track_key, remix.track_key);
         assert_ne!(remix.track_key, slowed.track_key);
+
+        // Ensure words containing "live" as a substring never false-match as Live version
+        assert_eq!(detect_track_version("Stayin' Alive - Bee Gees"), "original");
+        assert_eq!(detect_track_version("Alive - Sia"), "original");
+        assert_eq!(detect_track_version("Oliver Tree - Miss You"), "original");
+        assert_eq!(detect_track_version("Deliver Me"), "original");
+        assert_eq!(detect_track_version("Nàng Thơ (Live)"), "live");
+        assert_eq!(detect_track_version("Nàng Thơ - Live"), "live");
     }
 }

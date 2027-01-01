@@ -62,6 +62,11 @@ export interface PerfMetrics {
   memoryMb: number | null;
 }
 
+export interface ProcessStats {
+  cpuPercent: number;
+  memoryMb: number;
+}
+
 export interface MonitorInfo {
   index: number;
   name: string;
