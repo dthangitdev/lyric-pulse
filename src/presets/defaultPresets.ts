@@ -24,6 +24,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   wordHighlightOverride: 'auto',
   particleDensity: 1.0,
   fontFamilyOverride: '',
+  autoHideOnPause: false,
+  sleepAfterPauseMin: 5,
   demoMode: false,
   overlayX: null,
   overlayY: null,

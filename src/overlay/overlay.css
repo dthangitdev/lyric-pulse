@@ -162,7 +162,16 @@ body.browser-preview {
   justify-content: center;
   padding: 20px 28px;
   opacity: var(--lp-opacity);
-  transition: opacity 0.25s ease;
+  transition: opacity 0.42s ease, transform 0.42s ease;
+}
+
+.overlay-stage.is-auto-hidden {
+  opacity: 0 !important;
+  transform: translateY(8px);
+}
+
+.overlay-stage.is-sleeping {
+  opacity: calc(var(--lp-opacity) * 0.72);
 }
 
 /* Interactive Reposition Mode Frame (Ctrl+Shift+L) */

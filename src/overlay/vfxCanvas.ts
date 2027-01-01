@@ -67,6 +67,17 @@ export class OverlayVfxCanvas {
     window.addEventListener('resize', () => this.resize());
   }
 
+  public clear() {
+    this.particles.length = 0;
+    this.shockwaves.length = 0;
+    this.glitchSlices.length = 0;
+    this.specBars.fill(0);
+    this.peakCaps.fill(0);
+    this.peakHold.fill(0);
+    this.haloBars.fill(0);
+    this.ctx.clearRect(0, 0, this.width, this.height);
+  }
+
   public resize() {
     // Keep VFX canvas at 1x CSS resolution for butter-smooth 60fps on transparent WebView2
     const rect = this.canvas.getBoundingClientRect();

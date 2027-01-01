@@ -648,6 +648,25 @@ export class ControlApp {
             </label>
           </div>
         </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Chế độ Ngủ thông minh khi Pause (0% GPU/CPU)</div>
+            <div class="setting-desc">Ngủ Canvas VFX sau khi tạm dừng nhạc hoặc tự ẩn hẳn Overlay để trả lại Live Wallpaper sạch sẽ</div>
+          </div>
+          <div class="setting-control" style="flex-wrap:wrap;gap:12px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-auto-hide-pause" type="checkbox" ${c.autoHideOnPause ? 'checked' : ''} />
+              Tự ẩn khi Pause nhạc
+            </label>
+            <select id="sel-sleep-min" class="select" style="width:170px;">
+              <option value="0" ${(c.sleepAfterPauseMin ?? 5) === 0 ? 'selected' : ''}>Ngủ VFX: Tắt</option>
+              <option value="1" ${(c.sleepAfterPauseMin ?? 5) === 1 ? 'selected' : ''}>Ngủ sau 1 phút</option>
+              <option value="3" ${(c.sleepAfterPauseMin ?? 5) === 3 ? 'selected' : ''}>Ngủ sau 3 phút</option>
+              <option value="5" ${(c.sleepAfterPauseMin ?? 5) === 5 ? 'selected' : ''}>Ngủ sau 5 phút</option>
+              <option value="10" ${(c.sleepAfterPauseMin ?? 5) === 10 ? 'selected' : ''}>Ngủ sau 10 phút</option>
+            </select>
+          </div>
+        </div>
       </section>
 
       <section class="panel">
@@ -655,7 +674,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.3.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.4.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>
@@ -998,6 +1017,23 @@ export class ControlApp {
       void bridge.updateConfig({
         ...this.state.config,
         showTrackBadge: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelector<HTMLInputElement>('#chk-auto-hide-pause')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        autoHideOnPause: (ev.target as HTMLInputElement).checked,
+      });
+    });
+
+    this.root.querySelector<HTMLSelectElement>('#sel-sleep-min')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      const sleepAfterPauseMin = parseInt((ev.target as HTMLSelectElement).value, 10) || 0;
+      void bridge.updateConfig({
+        ...this.state.config,
+        sleepAfterPauseMin,
       });
     });
 

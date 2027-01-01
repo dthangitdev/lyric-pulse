@@ -58,6 +58,8 @@ export class OverlayRenderer {
   private lastLyricSignature = '';
   private lastPresetId = '';
   private rafId = 0;
+  private pausedSinceMs: number | null = null;
+  private isSleeping = false;
   private demoStartTimeMs = performance.now();
   private currentDemoTrackId = DEMO_TRACKS[0].id;
 
@@ -199,6 +201,7 @@ export class OverlayRenderer {
     this.stageEl.classList.toggle('reposition-mode', !state.config.clickThrough);
     this.shellEl.classList.toggle('cinematic-mode', Boolean(state.config.cinematicMultiLine));
     this.shellEl.classList.toggle('glass-pill', Boolean(state.config.glassBackdrop));
+    this.syncPlaybackSleepState();
 
     // Apply CSS variables from effective Theme Preset + user config
     const rootStyle = document.documentElement.style;
@@ -297,6 +300,7 @@ export class OverlayRenderer {
     if (!this.state || !track) return;
     this.state.track = track;
     this.vinylDiscEl.classList.toggle('playing', Boolean(track.isPlaying));
+    this.syncPlaybackSleepState();
   }
 
   public applyAudioMetrics(metrics: AudioMetrics) {
@@ -304,15 +308,75 @@ export class OverlayRenderer {
   }
 
   public startLoop() {
+    this.ensureLoopRunning();
+  }
+
+  private ensureLoopRunning() {
+    if (this.rafId !== 0) return;
     const tick = (nowPerf: number) => {
+      if (this.isSleeping) {
+        this.rafId = 0;
+        return;
+      }
       this.rafId = requestAnimationFrame(tick);
       this.renderFrame(nowPerf);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
+  private syncPlaybackSleepState() {
+    if (!this.state) return;
+    const isActive =
+      !this.state.config.clickThrough ||
+      this.state.config.demoMode ||
+      !isTauriEnv() ||
+      Boolean(this.state.track?.isPlaying);
+
+    if (isActive) {
+      this.pausedSinceMs = null;
+      if (this.isSleeping) {
+        this.isSleeping = false;
+        this.stageEl.classList.remove('is-auto-hidden', 'is-sleeping');
+      }
+      this.ensureLoopRunning();
+    } else {
+      if (this.pausedSinceMs === null) {
+        this.pausedSinceMs = Date.now();
+      }
+      // If user toggled autoHideOnPause off while hidden, wake up briefly to re-evaluate
+      if (this.isSleeping && !this.state.config.autoHideOnPause && this.stageEl.classList.contains('is-auto-hidden')) {
+        this.isSleeping = false;
+        this.stageEl.classList.remove('is-auto-hidden', 'is-sleeping');
+        this.ensureLoopRunning();
+      }
+    }
+  }
+
+  private enterSleepMode(autoHide: boolean) {
+    this.isSleeping = true;
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    this.vfx.clear();
+    this.shellEl.style.transform = 'translate3d(0, 0, 0) scale(1)';
+    this.beatBars.forEach((b) => {
+      b.style.height = '2px';
+    });
+    if (autoHide) {
+      this.stageEl.classList.add('is-auto-hidden');
+      this.stageEl.classList.remove('is-sleeping');
+    } else {
+      this.stageEl.classList.add('is-sleeping');
+      this.stageEl.classList.remove('is-auto-hidden');
+    }
+  }
+
   public destroy() {
-    cancelAnimationFrame(this.rafId);
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
     if (this.glitchResetTimer !== null) {
       window.clearTimeout(this.glitchResetTimer);
       this.glitchResetTimer = null;
@@ -346,6 +410,29 @@ export class OverlayRenderer {
 
   private renderFrame(nowPerf: number) {
     if (!this.state) return;
+
+    // Smart Sleep / Auto-Hide check when music is paused (0% GPU/CPU when sleeping)
+    const isPausedLive =
+      isTauriEnv() &&
+      !this.state.config.demoMode &&
+      this.state.config.clickThrough &&
+      !this.state.track?.isPlaying;
+
+    if (isPausedLive) {
+      if (this.pausedSinceMs === null) {
+        this.pausedSinceMs = Date.now();
+      }
+      const pausedMs = Date.now() - this.pausedSinceMs;
+      if (this.state.config.autoHideOnPause && pausedMs >= 2500) {
+        this.enterSleepMode(true);
+        return;
+      }
+      const sleepMin = this.state.config.sleepAfterPauseMin ?? 5;
+      if (sleepMin > 0 && pausedMs >= sleepMin * 60_000) {
+        this.enterSleepMode(false);
+        return;
+      }
+    }
 
     // Synthesize lively beat telemetry during Demo Mode or Browser Preview
     if (this.state.config.demoMode || !isTauriEnv()) {

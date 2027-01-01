@@ -85,6 +85,8 @@ export interface AppConfig {
   wordHighlightOverride: WordHighlightOverride | string;
   particleDensity: number;
   fontFamilyOverride: string;
+  autoHideOnPause: boolean;
+  sleepAfterPauseMin: number;
   demoMode: boolean;
   overlayX: number | null;
   overlayY: number | null;

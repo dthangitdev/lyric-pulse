@@ -767,7 +767,16 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                 .map(|m| m.clone())
                 .unwrap_or_default();
 
-            if metrics.active {
+            let should_emit_audio = shared_audio
+                .inner
+                .lock()
+                .map(|g| {
+                    g.config.demo_mode
+                        || g.track.as_ref().map(|t| t.is_playing).unwrap_or(false)
+                })
+                .unwrap_or(false);
+
+            if metrics.active && should_emit_audio {
                 let _ = app_audio.emit("audio-metrics", &metrics);
             }
 
