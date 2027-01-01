@@ -588,6 +588,126 @@ body.browser-preview {
     0 0 24px var(--lp-glow-color);
 }
 
+/* ============================================================================
+ * LyricPulse v0.6 — 8 Signature Text Effects
+ * ============================================================================ */
+
+/* 1. Liquid Ink: organic ink-bleed blur-to-crisp reveal on active words */
+.fx-liquidInk .lp-word {
+  transition: color 340ms ease, filter 360ms ease, transform 340ms ease;
+  filter: blur(0.8px);
+}
+.fx-liquidInk .lp-word.passed,
+.fx-liquidInk .lp-word.active {
+  filter: blur(0px);
+}
+.fx-liquidInk .lp-word.active {
+  color: #ffffff;
+  transform: scale(1.035);
+  text-shadow:
+    0 0 14px var(--lp-glow-color),
+    0 2px 18px rgba(0, 0, 0, 0.78);
+}
+
+/* 2. Neon Trace: glowing neon contour tracing active words */
+.fx-neonTrace .lp-word.active {
+  color: #ffffff;
+  -webkit-text-stroke: 1.2px var(--lp-accent);
+  text-shadow:
+    0 0 8px var(--lp-accent),
+    0 0 calc(var(--lp-glow-strength) * 1.4) var(--lp-glow-color),
+    0 4px 16px rgba(0, 0, 0, 0.8);
+  transform: translateY(-2px) scale(1.04);
+}
+
+/* 3. Chromatic Glitch: crisp RGB split emphasis */
+.fx-chromaticGlitch .lp-word.active {
+  color: #ffffff;
+  text-shadow:
+    2.5px 0 0 rgba(56, 189, 248, 0.82),
+    -2.5px 0 0 rgba(244, 63, 94, 0.82),
+    0 0 var(--lp-glow-strength) var(--lp-glow-color);
+  transform: translateY(-2px) skewX(-3deg);
+}
+
+/* 4. Glass Refraction: translucent specular glass fill */
+.fx-glassRefraction .lp-word.active {
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(255, 255, 255, 0.56) 38%,
+    var(--lp-accent) 68%,
+    rgba(255, 255, 255, 0.92) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  transform: translateY(-2px) scale(1.03);
+}
+
+/* 5. Wave Typography: rhythmic sinusoidal bobbing across words */
+.fx-waveTypography .lp-word {
+  animation: lpWaveWord 2.4s ease-in-out infinite;
+  animation-delay: calc(var(--w-idx, 0) * 110ms);
+}
+.motion-reduced .fx-waveTypography .lp-word {
+  animation: none;
+}
+@keyframes lpWaveWord {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+/* 6. Golden Dust: warm sunlit gold shimmer */
+.fx-goldenDust .lp-word.active {
+  background-image: linear-gradient(90deg, #fef08a 0%, #f59e0b 55%, #fde68a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  transform: translateY(-2px) scale(1.04);
+}
+
+/* 7. Elastic Bounce: punchy elastic spring pop on active word */
+.fx-elasticBounce .lp-word {
+  transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), color 140ms ease;
+}
+.fx-elasticBounce .lp-word.active {
+  color: var(--lp-accent);
+  transform: translateY(-5px) scale(1.1);
+  text-shadow:
+    0 0 calc(var(--lp-glow-strength) * 1.35) var(--lp-glow-color),
+    var(--lp-shadow);
+}
+.motion-reduced .fx-elasticBounce .lp-word.active {
+  transform: none;
+}
+
+/* 8. Light Sweep: gleaming diagonal light beam sweeping across the active word */
+.fx-lightSweep .lp-word.active {
+  background-image: linear-gradient(
+    105deg,
+    var(--lp-primary) 0%,
+    var(--lp-accent) max(0%, calc(var(--word-progress, 0%) - 14%)),
+    #ffffff var(--word-progress, 0%),
+    var(--lp-secondary) min(100%, calc(var(--word-progress, 0%) + 16%)),
+    var(--lp-secondary) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  transform: translateY(-1.5px);
+}
+
 /* Apple Music 3-Line Cinematic Depth Lines */
 .lyric-prev-line {
   font-family: var(--lp-font-secondary);

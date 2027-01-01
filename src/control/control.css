@@ -648,3 +648,56 @@ kbd {
   background: rgba(248, 113, 113, 0.14);
   color: #fecaca;
 }
+
+/* v0.6 Live VFX Preview Stage in Control Center */
+.fx-preview-stage {
+  position: relative;
+  height: 152px;
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 60%, rgba(30, 41, 59, 0.85), rgba(9, 13, 22, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.fx-preview-stage.glass {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0 24px rgba(245, 158, 11, 0.22);
+}
+
+.fx-preview-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.fx-preview-text {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  font-size: 24px;
+  font-weight: 700;
+  color: rgba(248, 250, 252, 0.45);
+  padding: 0 20px;
+}
+
+.fx-preview-word {
+  display: inline-block;
+  transition: color 180ms ease, transform 200ms ease, text-shadow 180ms ease;
+}
+
+.fx-preview-word.passed {
+  color: #f8fafc;
+}
+
+.fx-preview-word.active {
+  color: var(--pv-accent, #fbbf24);
+  transform: translateY(-2px) scale(1.06);
+  text-shadow: 0 0 16px var(--pv-accent, #fbbf24);
+}

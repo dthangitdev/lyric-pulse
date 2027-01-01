@@ -7,6 +7,7 @@ import type {
   ThemePreset,
 } from '../types';
 import { DEFAULT_PRESETS } from '../presets/defaultPresets';
+import { resolveVfxScene, type ResolvedVfxScene } from '../presets/scenes';
 import { findActiveLineIndex, parseLrc } from '../services/lrcParser';
 import { bridge, isTauriEnv } from '../services/bridge';
 import { DEMO_TRACKS, synthesizeDemoAudio } from '../services/demoEngine';
@@ -31,6 +32,18 @@ export class OverlayRenderer {
 
   private state: FullStatePayload | null = null;
   private activePreset: ThemePreset = DEFAULT_PRESETS[5];
+  private activeScene: ResolvedVfxScene = {
+    textEffect: 'lightSweep',
+    lineTransition: 'morph',
+    visualizerStyle: 'silk',
+    fxShockwave: true,
+    fxBassAura: true,
+    fxTrebleSparkles: true,
+    fxBeatDrop: true,
+    fxEnergyCurve: true,
+    fxIntensity: 0.85,
+    motionReduction: false,
+  };
   private parsedLyrics: ParsedLyrics = { isSynced: false, fileOffsetMs: 0, lines: [] };
   private activeLineIndex = -2;
   private lastActiveWordIndex = -1;
@@ -201,9 +214,11 @@ export class OverlayRenderer {
       wordHighlightMode: effectiveHighlight,
     };
     this.activePreset = preset;
+    this.activeScene = resolveVfxScene(state.config, state.activePresetId);
 
     // Reposition mode frame, Cinematic 3-line mode, Glass Pill & Quality Preset
     this.stageEl.classList.toggle('reposition-mode', !state.config.clickThrough);
+    this.stageEl.classList.toggle('motion-reduced', this.activeScene.motionReduction);
     this.shellEl.classList.toggle('cinematic-mode', Boolean(state.config.cinematicMultiLine));
     this.shellEl.classList.toggle('glass-pill', Boolean(state.config.glassBackdrop));
     this.vfx.setQuality(state.config.qualityPreset || 'high');
@@ -234,9 +249,23 @@ export class OverlayRenderer {
     this.shellEl.classList.toggle('align-left', preset.textAlign === 'left');
     this.shellEl.classList.toggle('align-right', preset.textAlign === 'right');
 
-    // Word highlight mode class
-    this.currentLineEl.classList.remove('mode-pop', 'mode-glow', 'mode-karaoke', 'mode-underline');
+    // Word highlight mode + v0.6 Text Effect class
+    this.currentLineEl.classList.remove(
+      'mode-pop',
+      'mode-glow',
+      'mode-karaoke',
+      'mode-underline',
+      'fx-liquidInk',
+      'fx-neonTrace',
+      'fx-chromaticGlitch',
+      'fx-glassRefraction',
+      'fx-waveTypography',
+      'fx-goldenDust',
+      'fx-elasticBounce',
+      'fx-lightSweep',
+    );
     this.currentLineEl.classList.add(`mode-${effectiveHighlight}`);
+    this.currentLineEl.classList.add(`fx-${this.activeScene.textEffect}`);
 
     // Track badge, Spinning Vinyl & Multi-Line visibility
     this.microBarEl.classList.toggle('hidden', !state.config.showTrackBadge || !state.track);
@@ -598,7 +627,8 @@ export class OverlayRenderer {
         const wordEl = this.currentWordEls[currentWordIdx];
         const reactivity = this.state?.config.beatReactivity ?? 1.0;
         const density = this.state?.config.particleDensity ?? 1.0;
-        if (wordEl && reactivity > 0.05 && density > 0.02) {
+        const fxScale = this.activeScene.fxIntensity * (this.activeScene.motionReduction ? 0.35 : 1.0);
+        if (wordEl && reactivity > 0.05 && density > 0.02 && fxScale > 0.05) {
           const rect = wordEl.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
             this.vfx.spawnWordParticles(
@@ -606,8 +636,9 @@ export class OverlayRenderer {
               rect.top + rect.height * 0.5,
               rect.width,
               this.activePreset,
-              reactivity * density,
+              reactivity * density * fxScale,
               this.audio.beatPulse,
+              this.activeScene.textEffect === 'goldenDust',
             );
           }
         }
@@ -653,9 +684,32 @@ export class OverlayRenderer {
     const reactivity = this.state?.config.beatReactivity ?? 1.0;
     const density = this.state?.config.particleDensity ?? 1.0;
     const cinematic = Boolean(this.state?.config.cinematicMultiLine);
+    const scene = this.activeScene;
+    const fxScale = scene.fxIntensity * (scene.motionReduction ? 0.35 : 1.0);
+
+    // Particle Dissolve / Golden Dust outgoing burst before replacing DOM
+    if (
+      !scene.motionReduction &&
+      this.previousLineText &&
+      this.previousLineText !== line.text &&
+      density > 0.02 &&
+      (scene.lineTransition === 'particleDissolve' || scene.textEffect === 'goldenDust')
+    ) {
+      const rect = this.currentLineEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.vfx.spawnDissolveBurst(
+          rect.left + rect.width * 0.5,
+          rect.top + rect.height * 0.5,
+          rect.width,
+          this.activePreset,
+          reactivity * density * fxScale,
+          scene.textEffect === 'goldenDust',
+        );
+      }
+    }
 
     // Outgoing ghost float-up when not in 3-line cinematic mode
-    if (!cinematic && this.previousLineText && this.previousLineText !== line.text) {
+    if (!cinematic && !scene.motionReduction && this.previousLineText && this.previousLineText !== line.text) {
       this.ghostLineEl.textContent = this.previousLineText;
       gsap.fromTo(
         this.ghostLineEl,
@@ -666,8 +720,12 @@ export class OverlayRenderer {
     this.previousLineText = line.text;
 
     // Burst genre-specific VFX particles & shockwave on new line
-    if (density > 0.02) {
-      this.vfx.triggerLineBurst(this.activePreset, reactivity * density);
+    if (density > 0.02 && fxScale > 0.04) {
+      this.vfx.triggerLineBurst(
+        this.activePreset,
+        reactivity * density * fxScale,
+        scene.fxShockwave && !scene.motionReduction,
+      );
     }
 
     if (!line.text) {
@@ -676,7 +734,10 @@ export class OverlayRenderer {
     } else if (line.words.length > 0) {
       this.interludeDotEls = [];
       this.currentLineEl.innerHTML = line.words
-        .map((w) => `<span class="lp-word" style="--word-progress:0%">${this.escapeHtml(w.text)}</span>`)
+        .map(
+          (w, idx) =>
+            `<span class="lp-word" style="--word-progress:0%;--w-idx:${idx}">${this.escapeHtml(w.text)}</span>`,
+        )
         .join('');
       this.currentWordEls = Array.from(this.currentLineEl.querySelectorAll('.lp-word'));
       this.wordProgressCache = new Array(this.currentWordEls.length).fill(0);
@@ -697,108 +758,66 @@ export class OverlayRenderer {
     this.nextLineEl.textContent = nextLine?.text || '';
     this.nextLine2El.textContent = cinematic ? nextLine2?.text || '' : '';
 
-    // Genre-Aware 3D Kinetic Entrance via GSAP
+    // Line Transition via GSAP (respecting Motion Reduction & v0.6 Line Transition styles)
     const p = this.activePreset;
-    const dur = Math.max(0.14, (p.enterDurationMs || 320) / 1000);
+    const dur = Math.max(0.16, (p.enterDurationMs || 320) / 1000);
 
-    switch (p.animationStyle) {
-      case 'slam':
-        // Rap / Hip-Hop: punchy 3D slam + rapid staggered word pop
-        gsap.fromTo(
-          this.currentLineEl,
-          { opacity: 0, y: 26, scale: 1.16, rotateX: -22, filter: 'blur(0px)' },
-          { opacity: 1, y: 0, scale: 1, rotateX: 0, duration: dur, ease: 'back.out(1.9)' },
-        );
-        if (this.currentWordEls.length > 0) {
+    if (scene.motionReduction) {
+      gsap.fromTo(
+        this.currentLineEl,
+        { opacity: 0 },
+        { opacity: 1, duration: 0.24, ease: 'power1.out' },
+      );
+    } else {
+      switch (scene.lineTransition) {
+        case 'curtainReveal':
           gsap.fromTo(
-            this.currentWordEls,
-            { y: 16, scale: 0.85, opacity: 0 },
-            {
-              y: 0,
-              scale: 1,
-              opacity: 1,
-              duration: dur * 0.9,
-              stagger: 0.025,
-              ease: 'back.out(1.6)',
-            },
+            this.currentLineEl,
+            { opacity: 0.2, clipPath: 'inset(0 100% 0 0)', x: -10 },
+            { opacity: 1, clipPath: 'inset(0 0% 0 0)', x: 0, duration: Math.max(0.32, dur), ease: 'power3.out' },
           );
-        }
-        break;
+          break;
 
-      case 'bloom':
-        // Ballad / Nhạc tình: dreamy soft blur-to-sharp bloom with gentle wave stagger
-        gsap.fromTo(
-          this.currentLineEl,
-          { opacity: 0, y: 18, scale: 0.96, filter: 'blur(12px)' },
-          { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: dur, ease: 'power2.out' },
-        );
-        if (this.currentWordEls.length > 0) {
+        case 'depthSlide':
           gsap.fromTo(
-            this.currentWordEls,
-            { y: 8, opacity: 0 },
-            { y: 0, opacity: 1, duration: dur * 0.9, stagger: 0.035, ease: 'sine.out' },
+            this.currentLineEl,
+            { opacity: 0, y: 28, scale: 0.84, rotateX: 16, clipPath: 'none' },
+            { opacity: 1, y: 0, scale: 1, rotateX: 0, duration: Math.max(0.28, dur), ease: 'power3.out' },
           );
-        }
-        break;
+          break;
 
-      case 'pulse':
-        // EDM: high-energy kinetic whip-in with 3D perspective flare
-        gsap.fromTo(
-          this.currentLineEl,
-          { opacity: 0, x: -34, scale: 0.9, skewX: -10, filter: 'blur(4px)' },
-          {
-            opacity: 1,
-            x: 0,
-            scale: 1,
-            skewX: 0,
-            filter: 'blur(0px)',
-            duration: dur,
-            ease: 'expo.out',
-          },
-        );
-        if (this.currentWordEls.length > 0) {
+        case 'focusShift':
           gsap.fromTo(
-            this.currentWordEls,
-            { x: 14, opacity: 0 },
-            { x: 0, opacity: 1, duration: dur * 0.95, stagger: 0.018, ease: 'power3.out' },
+            this.currentLineEl,
+            { opacity: 0, scale: 0.96, filter: 'blur(9px)', clipPath: 'none' },
+            { opacity: 1, scale: 1, filter: 'blur(0px)', duration: Math.max(0.38, dur), ease: 'power2.out' },
           );
-        }
-        break;
+          break;
 
-      case 'drift':
-        // Chill / Lo-fi: relaxed floating drift
-        gsap.fromTo(
-          this.currentLineEl,
-          { opacity: 0, y: 12, x: 12, filter: 'blur(5px)' },
-          { opacity: 1, y: 0, x: 0, filter: 'blur(0px)', duration: dur, ease: 'sine.out' },
-        );
-        break;
-
-      case 'impact':
-        // Rock / Metal: crisp skewed 3D impact
-        gsap.fromTo(
-          this.currentLineEl,
-          { opacity: 0, y: 22, skewX: -12, scale: 1.12, rotateX: 18, filter: 'blur(0px)' },
-          { opacity: 1, y: 0, skewX: 0, scale: 1, rotateX: 0, duration: dur, ease: 'power4.out' },
-        );
-        break;
-
-      case 'silk':
-      default:
-        // V-Pop / Acoustic: balanced fluid glide with delicate word rise
-        gsap.fromTo(
-          this.currentLineEl,
-          { opacity: 0, y: 18, filter: 'blur(5px)' },
-          { opacity: 1, y: 0, filter: 'blur(0px)', duration: dur, ease: 'power3.out' },
-        );
-        if (this.currentWordEls.length > 0) {
+        case 'particleDissolve':
           gsap.fromTo(
-            this.currentWordEls,
-            { y: 10, opacity: 0 },
-            { y: 0, opacity: 1, duration: dur * 0.85, stagger: 0.022, ease: 'power2.out' },
+            this.currentLineEl,
+            { opacity: 0, y: 12, scale: 1.04, filter: 'blur(4px)', clipPath: 'none' },
+            { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: Math.max(0.28, dur), ease: 'power2.out' },
           );
-        }
-        break;
+          break;
+
+        case 'morph':
+        default:
+          gsap.fromTo(
+            this.currentLineEl,
+            { opacity: 0, y: 18, scale: 0.95, clipPath: 'none' },
+            { opacity: 1, y: 0, scale: 1, duration: dur, ease: 'power3.out' },
+          );
+          if (this.currentWordEls.length > 0 && scene.textEffect === 'elasticBounce') {
+            gsap.fromTo(
+              this.currentWordEls,
+              { y: 14, scale: 0.86, opacity: 0 },
+              { y: 0, scale: 1, opacity: 1, duration: dur * 0.95, stagger: 0.024, ease: 'back.out(1.9)' },
+            );
+          }
+          break;
+      }
     }
 
     if (cinematic && this.prevLineEl.textContent) {
@@ -866,18 +885,18 @@ export class OverlayRenderer {
 
   private applyBeatReactivity(nowPerf: number) {
     const reactivity = this.state?.config.beatReactivity ?? 1.0;
-    const visStyle = this.state?.config.visualizerStyle || 'auto';
     const density = this.state?.config.particleDensity ?? 1.0;
     const p = this.activePreset;
+    const scene = this.activeScene;
 
-    // Render 60fps Canvas VFX (shockwaves, word-anchored particles, genre visualizers, glitch slices)
+    // Render Canvas VFX (all 10 visualizers, Energy Curve, Treble Sparkles, Beat Drop, Shockwaves)
     this.vfx.render(
       nowPerf,
       p,
       this.audio,
       reactivity,
       this.isInterludeActive ? 1 : 0,
-      visStyle,
+      scene,
       density,
     );
 
@@ -890,7 +909,8 @@ export class OverlayRenderer {
       this.beatBars[2].style.height = `${h}px`;
     }
 
-    if (!this.audio.active || reactivity <= 0.01) {
+    const effReact = reactivity * scene.fxIntensity;
+    if (!this.audio.active || effReact <= 0.01) {
       this.shellEl.style.transform = 'translate3d(0, 0, 0) scale(1)';
       if (this.lastChromaKey !== 'none') {
         this.lastChromaKey = 'none';
@@ -899,40 +919,53 @@ export class OverlayRenderer {
       return;
     }
 
-    const pulse = this.audio.beatPulse * reactivity;
-    const bass = this.audio.bass * reactivity;
+    const pulse = this.audio.beatPulse * effReact;
+    const bass = this.audio.bass * effReact;
+    const dropBoost =
+      scene.fxBeatDrop && !scene.motionReduction && this.audio.bass > 0.52 && this.audio.beatPulse > 0.48
+        ? 1.35
+        : 1.0;
 
-    // Bass-synced scale & micro-shake tailored per genre preset
-    const scaleBoost = 1 + bass * p.bassScale + pulse * (p.bassScale * 0.65);
-    const shakeAmp = pulse > 0.18 ? pulse * p.bassShakePx : 0;
-    const shakeX = shakeAmp * Math.sin(nowPerf * 0.065);
-    const shakeY = shakeAmp * 0.55 * Math.cos(nowPerf * 0.085);
+    // Respect Motion Reduction (no shake, minimal gentle breathing)
+    if (scene.motionReduction) {
+      const gentleScale = 1 + bass * p.bassScale * 0.25;
+      this.shellEl.style.transform = `translate3d(0, 0, 0) scale(${gentleScale.toFixed(3)})`;
+    } else {
+      const scaleBoost = 1 + (bass * p.bassScale + pulse * (p.bassScale * 0.65)) * dropBoost;
+      const shakeAmp = pulse > 0.18 ? pulse * p.bassShakePx * dropBoost : 0;
+      const shakeX = shakeAmp * Math.sin(nowPerf * 0.065);
+      const shakeY = shakeAmp * 0.55 * Math.cos(nowPerf * 0.085);
+      this.shellEl.style.transform = `translate3d(${shakeX.toFixed(1)}px, ${shakeY.toFixed(1)}px, 0) scale(${scaleBoost.toFixed(3)})`;
+    }
 
-    this.shellEl.style.transform = `translate3d(${shakeX.toFixed(1)}px, ${shakeY.toFixed(1)}px, 0) scale(${scaleBoost.toFixed(3)})`;
-
-    // Quantized glow update scoped to currentLineEl (avoids full-:root style recalc at 60fps)
-    const dynamicGlow = Math.round(p.glowStrength + pulse * p.glowStrength * p.beatGlowBoost * 0.7);
+    // Quantized glow update scoped to currentLineEl
+    const dynamicGlow = Math.round(
+      p.glowStrength + pulse * p.glowStrength * p.beatGlowBoost * 0.7 * dropBoost,
+    );
     if (Math.abs(dynamicGlow - this.lastGlowRounded) >= 2) {
       this.lastGlowRounded = dynamicGlow;
       this.currentLineEl.style.setProperty('--lp-glow-strength', `${dynamicGlow}px`);
     }
 
-    // Subtle chromatic RGB split + Glitch Slice burst on strong bass drops for Rap / EDM / Rock
-    const isEnergetic =
-      p.animationStyle === 'slam' || p.animationStyle === 'pulse' || p.animationStyle === 'impact';
-    if (isEnergetic && pulse > 0.32) {
-      const shift = Math.min(4.8, (pulse - 0.25) * 5.4);
+    // Chromatic Glitch + Slice burst (enabled for chromaticGlitch text effect OR energetic Beat Drop)
+    const allowChroma =
+      !scene.motionReduction &&
+      (scene.textEffect === 'chromaticGlitch' ||
+        (scene.fxBeatDrop &&
+          (p.animationStyle === 'slam' || p.animationStyle === 'pulse' || p.animationStyle === 'impact')));
+
+    if (allowChroma && pulse > 0.3) {
+      const shift = Math.min(5.2, (pulse - 0.24) * 5.6 * dropBoost);
       const shiftRounded = (Math.round(shift * 2) / 2).toFixed(1);
       if (this.lastChromaKey !== shiftRounded) {
         this.lastChromaKey = shiftRounded;
         this.currentLineEl.style.setProperty(
           '--lp-chroma-shadow',
-          `${shiftRounded}px 0 0 rgba(56, 189, 248, 0.58), -${shiftRounded}px 0 0 rgba(244, 63, 94, 0.58)`,
+          `${shiftRounded}px 0 0 rgba(56, 189, 248, 0.62), -${shiftRounded}px 0 0 rgba(244, 63, 94, 0.62)`,
         );
       }
 
-      // Punchy Glitch Slice trigger on heavy drops
-      if (pulse > 0.48 && nowPerf - this.lastGlitchMs > 320 && this.activeLineIndex >= 0) {
+      if (pulse > 0.46 && nowPerf - this.lastGlitchMs > 300 && this.activeLineIndex >= 0) {
         this.lastGlitchMs = nowPerf;
         const dir = Math.random() < 0.5 ? -1 : 1;
         this.currentLineEl.style.setProperty('--glitch-x', `${(dir * (3 + Math.random() * 4)).toFixed(1)}px`);
@@ -948,7 +981,7 @@ export class OverlayRenderer {
 
         const rect = this.currentLineEl.getBoundingClientRect();
         if (rect.height > 0) {
-          this.vfx.triggerGlitchSlices(rect.top + rect.height * 0.5, rect.height, p, reactivity);
+          this.vfx.triggerGlitchSlices(rect.top + rect.height * 0.5, rect.height, p, effReact);
         }
       }
     } else if (this.lastChromaKey !== 'none') {

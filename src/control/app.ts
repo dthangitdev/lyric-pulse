@@ -1,6 +1,7 @@
 import type {
   AppConfig,
   AudioMetrics,
+  CustomScene,
   FullStatePayload,
   OverlayAnchor,
   PerfMetrics,
@@ -11,8 +12,11 @@ import type {
 } from '../types';
 import { bridge, isTauriEnv } from '../services/bridge';
 import { DEMO_TRACKS, synthesizeDemoAudio } from '../services/demoEngine';
+import { DEFAULT_PRESETS } from '../presets/defaultPresets';
+import { BUILTIN_GENRE_SCENES, resolveVfxScene } from '../presets/scenes';
+import { OverlayVfxCanvas } from '../overlay/vfxCanvas';
 
-type TabKey = 'live' | 'layout' | 'presets';
+type TabKey = 'live' | 'fx' | 'layout' | 'presets';
 
 export class ControlApp {
   private root: HTMLElement;
@@ -29,6 +33,17 @@ export class ControlApp {
   private lastPerf: PerfMetrics | null = null;
   private lastProcStats: ProcessStats | null = null;
   private procStatsTimer: number | null = null;
+  private previewVfx: OverlayVfxCanvas | null = null;
+  private previewAudio: AudioMetrics = {
+    bass: 0.4,
+    mid: 0.35,
+    high: 0.3,
+    rms: 0.3,
+    beatPulse: 0.4,
+    bpm: 118,
+    active: true,
+    suggestedPreset: null,
+  };
   private demoRaf = 0;
 
   // Live DOM refs for smooth updates without full re-render
@@ -57,6 +72,7 @@ export class ControlApp {
     });
 
     await bridge.subscribeAudioMetrics((m) => {
+      this.previewAudio = m;
       this.updateAudioBars(m);
     });
 
@@ -78,14 +94,48 @@ export class ControlApp {
     void pollStats();
     this.procStatsTimer = window.setInterval(() => void pollStats(), 2000);
 
-    // Smooth demo meter animation in browser preview or Demo Mode
+    // Smooth meter & Live VFX Preview animation loop
     const loop = (now: number) => {
       this.demoRaf = requestAnimationFrame(loop);
       if (this.state && (this.state.config.demoMode || !isTauriEnv())) {
         const demo =
           DEMO_TRACKS.find((d) => d.track.trackKey === this.state?.track?.trackKey) ||
           DEMO_TRACKS[0];
-        this.updateAudioBars(synthesizeDemoAudio(demo.bpm, demo.bassWeight, now / 1000));
+        this.previewAudio = synthesizeDemoAudio(demo.bpm, demo.bassWeight, now / 1000);
+        this.updateAudioBars(this.previewAudio);
+      }
+      if (this.activeTab === 'fx' && this.previewVfx && this.state) {
+        const preset =
+          this.state.presets.find((p) => p.id === this.state?.activePresetId) || DEFAULT_PRESETS[5];
+        const effectivePreset =
+          this.state.config.adaptiveAlbumColor && this.state.albumAccentColor
+            ? { ...preset, accentColor: this.state.albumAccentColor }
+            : preset;
+        const scene = resolveVfxScene(this.state.config, this.state.activePresetId);
+        const audio = this.previewAudio.active
+          ? this.previewAudio
+          : synthesizeDemoAudio(112, 0.72, now / 1000);
+        this.previewVfx.render(
+          now,
+          effectivePreset,
+          audio,
+          this.state.config.beatReactivity ?? 1.0,
+          0,
+          scene,
+          this.state.config.particleDensity ?? 1.0,
+        );
+        // Animate active word highlight in preview box
+        const previewWords = this.root.querySelectorAll<HTMLElement>('.fx-preview-word');
+        if (previewWords.length > 0) {
+          const cycle = ((now / 420) % previewWords.length);
+          const idx = Math.floor(cycle);
+          const pct = Math.round((cycle - idx) * 100);
+          previewWords.forEach((el, i) => {
+            el.classList.toggle('active', i === idx);
+            el.classList.toggle('passed', i < idx);
+            el.style.setProperty('--word-progress', i < idx ? '100%' : i === idx ? `${pct}%` : '0%');
+          });
+        }
       }
     };
     this.demoRaf = requestAnimationFrame(loop);
@@ -215,11 +265,14 @@ export class ControlApp {
             <button class="tab-btn ${this.activeTab === 'live' ? 'active' : ''}" data-tab="live">
               Trực tiếp & Đồng bộ
             </button>
+            <button class="tab-btn ${this.activeTab === 'fx' ? 'active' : ''}" data-tab="fx">
+              Hiệu ứng v0.6
+            </button>
             <button class="tab-btn ${this.activeTab === 'layout' ? 'active' : ''}" data-tab="layout">
-              Lớp phủ & Vị trí
+              Lớp phủ & Hệ thống
             </button>
             <button class="tab-btn ${this.activeTab === 'presets' ? 'active' : ''}" data-tab="presets">
-              JSON Theme Presets
+              JSON Presets
             </button>
           </div>
           <div class="status-note" title="${this.esc(s.statusMessage)}">${this.esc(s.statusMessage)}</div>
@@ -227,6 +280,7 @@ export class ControlApp {
 
         <main class="main-content">
           ${this.activeTab === 'live' ? this.renderLiveTab(s) : ''}
+          ${this.activeTab === 'fx' ? this.renderFxTab(s) : ''}
           ${this.activeTab === 'layout' ? this.renderLayoutTab(s) : ''}
           ${this.activeTab === 'presets' ? this.renderPresetsTab(s) : ''}
         </main>
@@ -239,6 +293,15 @@ export class ControlApp {
     this.bpmEl = this.root.querySelector('#audio-bpm');
     this.perfReadoutEl = this.root.querySelector('#perf-monitor-readout');
     this.updatePerfReadout();
+
+    // Mount mini Live VFX Preview canvas when Hiệu ứng v0.6 tab is active
+    const previewCanvas = this.root.querySelector<HTMLCanvasElement>('#fx-live-preview-canvas');
+    if (previewCanvas) {
+      this.previewVfx = new OverlayVfxCanvas(previewCanvas);
+      this.previewVfx.setQuality(cfg.qualityPreset || 'high');
+    } else {
+      this.previewVfx = null;
+    }
 
     this.bindEvents();
 
@@ -495,6 +558,217 @@ export class ControlApp {
         <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> Hiện/Ẩn Overlay</span>
         <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> Kéo đặt vị trí / Khóa xuyên chuột</span>
         <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> Chỉnh offset ±100ms</span>
+      </div>
+    `;
+  }
+
+  private renderFxTab(s: FullStatePayload): string {
+    const c = s.config;
+    const resolved = resolveVfxScene(c, s.activePresetId);
+    const preset = s.presets.find((p) => p.id === s.activePresetId) || DEFAULT_PRESETS[5];
+    const accent = c.adaptiveAlbumColor && s.albumAccentColor ? s.albumAccentColor : preset.accentColor;
+
+    const textEffects = [
+      { id: 'auto', label: 'Auto (Theo Scene)' },
+      { id: 'liquidInk', label: 'Liquid Ink' },
+      { id: 'neonTrace', label: 'Neon Trace' },
+      { id: 'chromaticGlitch', label: 'Chromatic Glitch' },
+      { id: 'glassRefraction', label: 'Glass Refraction' },
+      { id: 'waveTypography', label: 'Wave Typography' },
+      { id: 'goldenDust', label: 'Golden Dust' },
+      { id: 'elasticBounce', label: 'Elastic Bounce' },
+      { id: 'lightSweep', label: 'Light Sweep' },
+    ];
+
+    const transitions = [
+      { id: 'auto', label: 'Auto (Theo Scene)' },
+      { id: 'morph', label: 'Morph Transition' },
+      { id: 'depthSlide', label: 'Depth Slide' },
+      { id: 'particleDissolve', label: 'Particle Dissolve' },
+      { id: 'curtainReveal', label: 'Curtain Reveal' },
+      { id: 'focusShift', label: 'Focus Shift' },
+    ];
+
+    const visualizers = [
+      { id: 'auto', label: 'Auto' },
+      { id: 'bars', label: 'Peak Bars' },
+      { id: 'silk', label: 'Silk Wave' },
+      { id: 'halo', label: 'Circular Halo' },
+      { id: 'aurora', label: 'Aurora Wave' },
+      { id: 'orbitRings', label: 'Orbit Rings' },
+      { id: 'spectrumRibbon', label: 'Spectrum Ribbon' },
+      { id: 'starfield', label: 'Starfield' },
+      { id: 'neonGrid', label: 'Neon Grid' },
+      { id: 'minimalLine', label: 'Minimal Line' },
+      { id: 'off', label: 'Tắt' },
+    ];
+
+    const previewSample = ['Nhịp', 'tim', 'hòa', 'theo', 'giai', 'điệu', 'đêm', 'nay'];
+
+    return `
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Live Preview — Xem thử hiệu ứng tức thì</div>
+            <div class="panel-sub">
+              Đang áp dụng: <strong>${this.esc(resolved.textEffect)}</strong> • <strong>${this.esc(resolved.lineTransition)}</strong> • <strong>${this.esc(resolved.visualizerStyle)}</strong>
+            </div>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
+            <input id="chk-motion-reduction" type="checkbox" ${c.motionReduction ? 'checked' : ''} />
+            Motion Reduction (Giảm rung/chớp)
+          </label>
+        </div>
+
+        <div class="fx-preview-stage ${c.glassBackdrop ? 'glass' : ''}" style="--pv-accent:${this.esc(accent)};">
+          <canvas id="fx-live-preview-canvas" class="fx-preview-canvas"></canvas>
+          <div class="fx-preview-text fx-${this.esc(resolved.textEffect)} ${c.motionReduction ? 'motion-reduced' : ''}">
+            ${previewSample
+              .map(
+                (w, i) =>
+                  `<span class="fx-preview-word" style="--w-idx:${i};--word-progress:0%">${w}</span>`,
+              )
+              .join(' ')}
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">Scene Mode (Tự phối theo thể loại & Custom Scenes)</div>
+            <div class="panel-sub">Chọn nhanh tổ hợp hiệu ứng theo thể loại hoặc lưu tổ hợp riêng của bạn</div>
+          </div>
+        </div>
+
+        <div class="preset-grid" style="margin-bottom:12px;">
+          <button class="preset-chip ${(c.sceneMode || 'auto') === 'auto' ? 'selected' : ''}" data-scene-mode="auto">
+            Auto (Theo thể loại)
+          </button>
+          ${BUILTIN_GENRE_SCENES.map(
+            (sc) => `
+              <button class="preset-chip ${(c.sceneMode || 'auto') === sc.id ? 'selected' : ''}" data-scene-mode="${this.esc(sc.id)}">
+                ${this.esc(sc.label)}
+              </button>`,
+          ).join('')}
+          ${(c.customScenes || [])
+            .map(
+              (cs) => `
+              <span style="display:inline-flex;align-items:center;gap:2px;">
+                <button class="preset-chip ${(c.sceneMode || 'auto') === cs.id ? 'selected' : ''}" data-scene-mode="${this.esc(cs.id)}">
+                  ★ ${this.esc(cs.name)}
+                </button>
+                <button class="btn btn-sm btn-ghost" data-del-scene="${this.esc(cs.id)}" title="Xóa Scene" style="padding:3px 7px;">×</button>
+              </span>`,
+            )
+            .join('')}
+        </div>
+
+        <div class="search-row" style="margin-bottom:0;">
+          <input id="input-custom-scene-name" class="input" placeholder="Đặt tên Custom Scene mới (vd: Chill Đêm Khuya)..." />
+          <button id="btn-save-custom-scene" class="btn btn-primary" style="white-space:nowrap;">+ Lưu Custom Scene</button>
+        </div>
+      </section>
+
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Hiệu ứng chữ & Chuyển động câu</div>
+              <div class="panel-sub">8 hiệu ứng chữ & 5 kiểu chuyển câu lyric</div>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Hiệu ứng chữ (Text Effect)</div>
+            </div>
+            <div class="setting-control">
+              <select id="sel-text-effect" class="select" style="width:210px;">
+                ${textEffects
+                  .map(
+                    (e) =>
+                      `<option value="${e.id}" ${(c.textEffect || 'auto') === e.id ? 'selected' : ''}>${e.label}</option>`,
+                  )
+                  .join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Chuyển động giữa câu</div>
+            </div>
+            <div class="setting-control">
+              <select id="sel-line-transition" class="select" style="width:210px;">
+                ${transitions
+                  .map(
+                    (t) =>
+                      `<option value="${t.id}" ${(c.lineTransition || 'auto') === t.id ? 'selected' : ''}>${t.label}</option>`,
+                  )
+                  .join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Visualizer (10 phong cách)</div>
+            </div>
+            <div class="setting-control">
+              <select id="sel-visualizer-v6" class="select" style="width:210px;">
+                ${visualizers
+                  .map(
+                    (v) =>
+                      `<option value="${v.id}" ${(c.visualizerStyle || 'auto') === v.id ? 'selected' : ''}>${v.label}</option>`,
+                  )
+                  .join('')}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Effect Mixer & Cường độ</div>
+              <div class="panel-sub">Bật/tắt từng lớp hiệu ứng theo âm nhạc</div>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Cường độ tổng (Intensity)</div>
+            </div>
+            <div class="setting-control">
+              <input id="rng-fx-intensity" class="slider" type="range" min="0" max="1" step="0.05" value="${c.fxIntensity ?? 0.85}" />
+              <span class="range-val" id="val-fx-intensity">${Math.round((c.fxIntensity ?? 0.85) * 100)}%</span>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-top:10px;font-size:13px;">
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input id="chk-fx-shockwave" type="checkbox" ${(c.fxShockwave ?? true) ? 'checked' : ''} />
+              Beat Shockwave
+            </label>
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input id="chk-fx-bass-aura" type="checkbox" ${(c.fxBassAura ?? true) ? 'checked' : ''} />
+              Bass Aura
+            </label>
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input id="chk-fx-treble" type="checkbox" ${(c.fxTrebleSparkles ?? true) ? 'checked' : ''} />
+              Treble Sparkles
+            </label>
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input id="chk-fx-beat-drop" type="checkbox" ${(c.fxBeatDrop ?? true) ? 'checked' : ''} />
+              Beat Drop Boost
+            </label>
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input id="chk-fx-energy" type="checkbox" ${(c.fxEnergyCurve ?? true) ? 'checked' : ''} />
+              Energy Curve (4s)
+            </label>
+          </div>
+        </section>
       </div>
     `;
   }
@@ -773,7 +1047,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.5.1')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.6.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>
@@ -1004,6 +1278,128 @@ export class ControlApp {
       });
     });
 
+    // v0.6 Effect Mixer, Scene Mode & Custom Scenes
+    this.root.querySelectorAll<HTMLButtonElement>('[data-scene-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.state) return;
+        const mode = btn.dataset.sceneMode!;
+        const cs = (this.state.config.customScenes || []).find((x) => x.id === mode);
+        if (cs) {
+          void bridge.updateConfig({
+            ...this.state.config,
+            sceneMode: mode,
+            textEffect: cs.textEffect,
+            lineTransition: cs.lineTransition,
+            visualizerStyle: cs.visualizerStyle,
+            fxShockwave: cs.fxShockwave,
+            fxBassAura: cs.fxBassAura,
+            fxTrebleSparkles: cs.fxTrebleSparkles,
+            fxBeatDrop: cs.fxBeatDrop,
+            fxEnergyCurve: cs.fxEnergyCurve,
+            fxIntensity: cs.fxIntensity,
+            glassBackdrop: cs.glassBackdrop,
+          });
+        } else {
+          void bridge.updateConfig({
+            ...this.state.config,
+            sceneMode: mode,
+            textEffect: 'auto',
+            lineTransition: 'auto',
+            visualizerStyle: 'auto',
+          });
+        }
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-del-scene]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.state) return;
+        const delId = btn.dataset.delScene!;
+        const remaining = (this.state.config.customScenes || []).filter((x) => x.id !== delId);
+        void bridge.updateConfig({
+          ...this.state.config,
+          sceneMode: this.state.config.sceneMode === delId ? 'auto' : this.state.config.sceneMode,
+          customScenes: remaining,
+        });
+      });
+    });
+
+    this.root.querySelector('#btn-save-custom-scene')?.addEventListener('click', () => {
+      if (!this.state) return;
+      const input = this.root.querySelector<HTMLInputElement>('#input-custom-scene-name');
+      const name = input?.value.trim() || `Custom Scene ${(this.state.config.customScenes?.length || 0) + 1}`;
+      const resolved = resolveVfxScene(this.state.config, this.state.activePresetId);
+      const newScene: CustomScene = {
+        id: `custom-${Date.now()}`,
+        name,
+        textEffect: resolved.textEffect,
+        lineTransition: resolved.lineTransition,
+        visualizerStyle: resolved.visualizerStyle,
+        fxShockwave: resolved.fxShockwave,
+        fxBassAura: resolved.fxBassAura,
+        fxTrebleSparkles: resolved.fxTrebleSparkles,
+        fxBeatDrop: resolved.fxBeatDrop,
+        fxEnergyCurve: resolved.fxEnergyCurve,
+        fxIntensity: resolved.fxIntensity,
+        glassBackdrop: this.state.config.glassBackdrop,
+      };
+      const nextScenes = [...(this.state.config.customScenes || []), newScene];
+      void bridge.updateConfig({
+        ...this.state.config,
+        sceneMode: newScene.id,
+        customScenes: nextScenes,
+      });
+    });
+
+    this.root.querySelector<HTMLSelectElement>('#sel-text-effect')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        textEffect: (ev.target as HTMLSelectElement).value,
+      });
+    });
+
+    this.root.querySelector<HTMLSelectElement>('#sel-line-transition')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        lineTransition: (ev.target as HTMLSelectElement).value,
+      });
+    });
+
+    this.root.querySelector<HTMLSelectElement>('#sel-visualizer-v6')?.addEventListener('change', (ev) => {
+      if (!this.state) return;
+      void bridge.updateConfig({
+        ...this.state.config,
+        visualizerStyle: (ev.target as HTMLSelectElement).value,
+      });
+    });
+
+    const bindFxCheck = (
+      id: string,
+      key:
+        | 'fxShockwave'
+        | 'fxBassAura'
+        | 'fxTrebleSparkles'
+        | 'fxBeatDrop'
+        | 'fxEnergyCurve'
+        | 'motionReduction',
+    ) => {
+      this.root.querySelector<HTMLInputElement>(id)?.addEventListener('change', (ev) => {
+        if (!this.state) return;
+        void bridge.updateConfig({
+          ...this.state.config,
+          [key]: (ev.target as HTMLInputElement).checked,
+        });
+      });
+    };
+    bindFxCheck('#chk-fx-shockwave', 'fxShockwave');
+    bindFxCheck('#chk-fx-bass-aura', 'fxBassAura');
+    bindFxCheck('#chk-fx-treble', 'fxTrebleSparkles');
+    bindFxCheck('#chk-fx-beat-drop', 'fxBeatDrop');
+    bindFxCheck('#chk-fx-energy', 'fxEnergyCurve');
+    bindFxCheck('#chk-motion-reduction', 'motionReduction');
+
     // VFX Studio controls
     this.root.querySelector<HTMLInputElement>('#chk-adaptive-color')?.addEventListener('change', (ev) => {
       if (!this.state) return;
@@ -1093,7 +1489,7 @@ export class ControlApp {
     const bindRange = (
       id: string,
       valId: string,
-      key: 'scale' | 'opacity' | 'beatReactivity' | 'particleDensity',
+      key: 'scale' | 'opacity' | 'beatReactivity' | 'particleDensity' | 'fxIntensity',
     ) => {
       const el = this.root.querySelector<HTMLInputElement>(id);
       const valEl = this.root.querySelector<HTMLElement>(valId);
@@ -1110,6 +1506,7 @@ export class ControlApp {
     bindRange('#rng-opacity', '#val-opacity', 'opacity');
     bindRange('#rng-beat', '#val-beat', 'beatReactivity');
     bindRange('#rng-particles', '#val-particles', 'particleDensity');
+    bindRange('#rng-fx-intensity', '#val-fx-intensity', 'fxIntensity');
 
     this.root.querySelector<HTMLInputElement>('#chk-next-line')?.addEventListener('change', (ev) => {
       if (!this.state) return;

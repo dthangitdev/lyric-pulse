@@ -48,9 +48,52 @@ export interface AudioMetrics {
 
 export type PlacementMode = 'desktopLayer' | 'alwaysOnTop';
 export type OverlayAnchor = 'bottomCenter' | 'center' | 'topCenter' | 'bottomLeft' | 'custom';
-export type VisualizerStyle = 'auto' | 'bars' | 'silk' | 'halo' | 'off';
+export type VisualizerStyle =
+  | 'auto'
+  | 'bars'
+  | 'silk'
+  | 'halo'
+  | 'aurora'
+  | 'orbitRings'
+  | 'spectrumRibbon'
+  | 'starfield'
+  | 'neonGrid'
+  | 'minimalLine'
+  | 'off';
 export type WordHighlightOverride = 'auto' | 'karaoke' | 'pop' | 'glow' | 'underline';
+export type TextEffectStyle =
+  | 'auto'
+  | 'liquidInk'
+  | 'neonTrace'
+  | 'chromaticGlitch'
+  | 'glassRefraction'
+  | 'waveTypography'
+  | 'goldenDust'
+  | 'elasticBounce'
+  | 'lightSweep';
+export type LineTransitionStyle =
+  | 'auto'
+  | 'morph'
+  | 'depthSlide'
+  | 'particleDissolve'
+  | 'curtainReveal'
+  | 'focusShift';
 export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra';
+
+export interface CustomScene {
+  id: string;
+  name: string;
+  textEffect: string;
+  lineTransition: string;
+  visualizerStyle: string;
+  fxShockwave: boolean;
+  fxBassAura: boolean;
+  fxTrebleSparkles: boolean;
+  fxBeatDrop: boolean;
+  fxEnergyCurve: boolean;
+  fxIntensity: number;
+  glassBackdrop: boolean;
+}
 
 export interface PerfMetrics {
   fps: number;
@@ -105,6 +148,17 @@ export interface AppConfig {
   sleepAfterPauseMin: number;
   adaptiveFps: boolean;
   qualityPreset: QualityPreset | string;
+  sceneMode: string;
+  textEffect: TextEffectStyle | string;
+  lineTransition: LineTransitionStyle | string;
+  fxShockwave: boolean;
+  fxBassAura: boolean;
+  fxTrebleSparkles: boolean;
+  fxBeatDrop: boolean;
+  fxEnergyCurve: boolean;
+  fxIntensity: number;
+  motionReduction: boolean;
+  customScenes: CustomScene[];
   demoMode: boolean;
   overlayX: number | null;
   overlayY: number | null;

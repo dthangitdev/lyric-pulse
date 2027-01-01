@@ -1,4 +1,5 @@
 import type { AudioMetrics, ThemePreset } from '../types';
+import type { ResolvedVfxScene } from '../presets/scenes';
 
 interface Particle {
   x: number;
@@ -10,7 +11,7 @@ interface Particle {
   life: number;
   maxLife: number;
   color: string;
-  kind: 'ember' | 'bokeh' | 'spark' | 'firefly' | 'petal';
+  kind: 'ember' | 'bokeh' | 'spark' | 'firefly' | 'petal' | 'star' | 'dust';
   phase: number;
 }
 
@@ -36,7 +37,15 @@ interface GlitchSlice {
   color: string;
 }
 
+interface Star {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+}
+
 const BAR_COUNT = 28;
+const STAR_COUNT = 44;
 
 export class OverlayVfxCanvas {
   private canvas: HTMLCanvasElement;
@@ -51,11 +60,14 @@ export class OverlayVfxCanvas {
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
   private glitchSlices: GlitchSlice[] = [];
+  private stars: Star[] = [];
   private specBars: number[] = new Array(BAR_COUNT).fill(0);
   private peakCaps: number[] = new Array(BAR_COUNT).fill(0);
   private peakHold: number[] = new Array(BAR_COUNT).fill(0);
   private haloBars: number[] = new Array(48).fill(0);
   private wavePhase = 0;
+  private gridOffset = 0;
+  private rollingEnergy = 0.25;
   private lastShockwaveMs = 0;
   private lastFrameMs = performance.now();
 
@@ -66,8 +78,21 @@ export class OverlayVfxCanvas {
       throw new Error('Could not acquire 2D context for VFX canvas');
     }
     this.ctx = ctx;
+    this.initStars();
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  private initStars() {
+    this.stars = [];
+    for (let i = 0; i < STAR_COUNT; i++) {
+      this.stars.push({
+        x: (Math.random() - 0.5) * 2,
+        y: (Math.random() - 0.5) * 2,
+        z: Math.random() * 0.9 + 0.1,
+        speed: 0.25 + Math.random() * 0.55,
+      });
+    }
   }
 
   public setQuality(quality: string) {
@@ -86,7 +111,6 @@ export class OverlayVfxCanvas {
       this.allowShockwaves = true;
       this.renderScale = Math.min(window.devicePixelRatio || 1, 1.5);
     } else {
-      // high (default)
       this.maxParticles = 64;
       this.allowShockwaves = true;
       this.renderScale = 1;
@@ -99,6 +123,10 @@ export class OverlayVfxCanvas {
 
   public getParticleCount(): number {
     return this.particles.length;
+  }
+
+  public getRollingEnergy(): number {
+    return this.rollingEnergy;
   }
 
   public clear() {
@@ -114,8 +142,8 @@ export class OverlayVfxCanvas {
 
   public resize() {
     const rect = this.canvas.getBoundingClientRect();
-    this.width = Math.max(320, Math.round(rect.width || window.innerWidth));
-    this.height = Math.max(180, Math.round(rect.height || window.innerHeight));
+    this.width = Math.max(240, Math.round(rect.width || window.innerWidth));
+    this.height = Math.max(120, Math.round(rect.height || window.innerHeight));
     this.canvas.width = Math.round(this.width * this.renderScale);
     this.canvas.height = Math.round(this.height * this.renderScale);
     this.ctx.setTransform(this.renderScale, 0, 0, this.renderScale, 0, 0);
@@ -138,14 +166,34 @@ export class OverlayVfxCanvas {
     preset: ThemePreset,
     intensity: number,
     beatPulse: number,
+    golden = false,
   ) {
-    if (intensity <= 0.05) return;
+    if (intensity <= 0.04) return;
     const style = preset.animationStyle;
     const spreadX = Math.max(24, Math.min(wordWidth * 0.9, 180));
-    const power = Math.min(1.4, intensity * (0.85 + beatPulse * 0.55));
+    const power = Math.min(1.4, intensity * (0.85 + beatPulse * 0.5));
+
+    if (golden) {
+      const count = Math.max(3, Math.round(6 * power));
+      for (let i = 0; i < count; i++) {
+        this.pushParticle({
+          x: x + (Math.random() - 0.5) * spreadX,
+          y: y + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 42,
+          vy: -18 - Math.random() * 44,
+          size: 1.4 + Math.random() * 2.2,
+          alpha: 0.9,
+          life: 0,
+          maxLife: 0.8 + Math.random() * 0.7,
+          color: i % 3 === 0 ? '#FEF08A' : '#F59E0B',
+          kind: 'dust',
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      return;
+    }
 
     if (style === 'slam' || style === 'impact') {
-      // Rap / Rock: sharp fiery embers & sparks kicking off the word
       const count = Math.max(3, Math.round(5 * power));
       for (let i = 0; i < count; i++) {
         const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.9;
@@ -165,7 +213,6 @@ export class OverlayVfxCanvas {
         });
       }
     } else if (style === 'pulse') {
-      // EDM: crisp neon laser sparks darting outward
       const count = Math.max(4, Math.round(6 * power));
       for (let i = 0; i < count; i++) {
         const dir = i % 2 === 0 ? 1 : -1;
@@ -184,7 +231,6 @@ export class OverlayVfxCanvas {
         });
       }
     } else if (style === 'bloom') {
-      // Ballad: warm stardust & soft lantern bokeh rising from the active word
       const count = Math.max(2, Math.round(4 * power));
       for (let i = 0; i < count; i++) {
         const isBokeh = i === 0;
@@ -203,7 +249,6 @@ export class OverlayVfxCanvas {
         });
       }
     } else if (style === 'drift') {
-      // Chill / Lo-fi: glowing fireflies drifting gently sideways
       const count = Math.max(2, Math.round(3 * power));
       for (let i = 0; i < count; i++) {
         this.pushParticle({
@@ -221,7 +266,6 @@ export class OverlayVfxCanvas {
         });
       }
     } else {
-      // V-Pop / Acoustic (silk): delicate glowing petals & light motes
       const count = Math.max(2, Math.round(4 * power));
       for (let i = 0; i < count; i++) {
         this.pushParticle({
@@ -242,8 +286,42 @@ export class OverlayVfxCanvas {
   }
 
   /**
-   * Triggers brief horizontal cyber/concert glitch slices across the lyric band on heavy drops.
+   * Particle Dissolve / Golden Dust burst when an outgoing lyric line disappears.
    */
+  public spawnDissolveBurst(
+    cx: number,
+    cy: number,
+    bandWidth: number,
+    preset: ThemePreset,
+    intensity: number,
+    golden = false,
+  ) {
+    if (intensity <= 0.04) return;
+    const count = Math.min(30, Math.max(10, Math.round(24 * intensity)));
+    const span = Math.max(160, Math.min(bandWidth, this.width * 0.75));
+    for (let i = 0; i < count; i++) {
+      this.pushParticle({
+        x: cx + (Math.random() - 0.5) * span,
+        y: cy + (Math.random() - 0.5) * 30,
+        vx: (Math.random() - 0.5) * 75,
+        vy: -24 - Math.random() * 68,
+        size: golden ? 1.6 + Math.random() * 2.4 : 1.8 + Math.random() * 2.8,
+        alpha: 0.88,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.65,
+        color: golden
+          ? i % 3 === 0
+            ? '#FEF08A'
+            : '#F59E0B'
+          : i % 3 === 0
+            ? '#ffffff'
+            : preset.accentColor,
+        kind: 'dust',
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
   public triggerGlitchSlices(yCenter: number, bandHeight: number, preset: ThemePreset, intensity: number) {
     if (intensity <= 0.05) return;
     const sliceCount = preset.animationStyle === 'pulse' ? 5 : 4;
@@ -269,14 +347,14 @@ export class OverlayVfxCanvas {
     }
   }
 
-  public triggerLineBurst(preset: ThemePreset, intensity: number) {
+  public triggerLineBurst(preset: ThemePreset, intensity: number, allowShockwave = true) {
     if (intensity <= 0.05) return;
     const cx = this.width * 0.5;
     const cy = this.height * 0.52;
     const style = preset.animationStyle;
 
     if (style === 'slam' || style === 'impact' || style === 'pulse') {
-      if (this.allowShockwaves) {
+      if (this.allowShockwaves && allowShockwave) {
         this.shockwaves.push({
           x: cx,
           y: cy,
@@ -288,17 +366,17 @@ export class OverlayVfxCanvas {
         });
       }
 
-      const count = Math.round(12 * Math.min(1.3, intensity));
+      const count = Math.round(10 * Math.min(1.3, intensity));
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
-        const speed = 110 + Math.random() * 210;
+        const speed = 110 + Math.random() * 200;
         this.pushParticle({
           x: cx + (Math.random() - 0.5) * 240,
           y: cy + (Math.random() - 0.5) * 36,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed * 0.55 - 35,
-          size: style === 'pulse' ? 2.2 + Math.random() * 2.5 : 2 + Math.random() * 3.2,
-          alpha: 0.9,
+          size: style === 'pulse' ? 2.2 + Math.random() * 2.5 : 2 + Math.random() * 3.0,
+          alpha: 0.88,
           life: 0,
           maxLife: 0.55 + Math.random() * 0.45,
           color: i % 3 === 0 ? '#ffffff' : preset.accentColor,
@@ -332,7 +410,7 @@ export class OverlayVfxCanvas {
     audio: AudioMetrics,
     reactivity: number,
     interludeBoost = 0,
-    visualizerStyle = 'auto',
+    scene: ResolvedVfxScene,
     particleDensity = 1.0,
   ) {
     const dt = Math.min(0.05, Math.max(0.004, (nowMs - this.lastFrameMs) / 1000));
@@ -341,44 +419,65 @@ export class OverlayVfxCanvas {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
 
-    if (reactivity <= 0.02 && visualizerStyle === 'off') {
+    const masterIntensity = scene.fxIntensity * (scene.motionReduction ? 0.45 : 1.0);
+    if (masterIntensity <= 0.02 && scene.visualizerStyle === 'off') {
       this.particles.length = 0;
       this.shockwaves.length = 0;
       this.glitchSlices.length = 0;
       return;
     }
 
+    // Rolling ~4s Energy Curve (organically scales VFX with song energy)
+    const instantEnergy = audio.active ? audio.rms * 0.75 + audio.bass * 0.55 : 0.1;
+    const alphaSmooth = Math.min(1, dt * 0.55);
+    this.rollingEnergy = this.rollingEnergy * (1 - alphaSmooth) + instantEnergy * alphaSmooth;
+    const energyFactor = scene.fxEnergyCurve
+      ? Math.max(0.45, Math.min(1.4, 0.55 + this.rollingEnergy * 1.45))
+      : 1.0;
+
+    const effectiveReact = reactivity * masterIntensity * energyFactor;
     const cx = this.width * 0.5;
     const cy = this.height * 0.52;
     const style = preset.animationStyle;
-    const bass = audio.active ? audio.bass * reactivity : 0;
-    const mid = audio.active ? audio.mid * reactivity : 0;
-    const high = audio.active ? audio.high * reactivity : 0;
-    const pulse = audio.active ? audio.beatPulse * reactivity : 0;
+    const bass = audio.active ? audio.bass * effectiveReact : 0;
+    const mid = audio.active ? audio.mid * effectiveReact : 0;
+    const high = audio.active ? audio.high * effectiveReact : 0;
+    const pulse = audio.active ? audio.beatPulse * effectiveReact : 0;
+    const isDrop =
+      scene.fxBeatDrop &&
+      !scene.motionReduction &&
+      audio.active &&
+      audio.bass > 0.52 &&
+      audio.beatPulse > 0.48;
 
-    // 1. Ambient soft aura glow behind lyrics
-    const auraRadius =
-      Math.min(this.width * 0.44, 360) * (0.85 + bass * 0.35 + pulse * 0.18 + interludeBoost * 0.12);
-    const auraAlpha = Math.min(
-      0.34,
-      (0.08 + bass * 0.14 + pulse * 0.12 + interludeBoost * 0.05) * Math.min(1.2, reactivity),
-    );
-    if (auraAlpha > 0.015) {
-      const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, auraRadius);
-      grad.addColorStop(0, this.withAlpha(preset.accentColor, auraAlpha));
-      grad.addColorStop(0.55, this.withAlpha(preset.accentColor, auraAlpha * 0.35));
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, auraRadius * 1.4, auraRadius * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
+    // 1. Bass Aura (expands & breathes with bass)
+    if (scene.fxBassAura) {
+      const auraRadius =
+        Math.min(this.width * 0.44, 360) *
+        (0.84 + bass * 0.36 + pulse * 0.18 + (isDrop ? 0.18 : 0) + interludeBoost * 0.12);
+      const auraAlpha = Math.min(
+        0.38,
+        (0.08 + bass * 0.15 + pulse * 0.12 + (isDrop ? 0.1 : 0) + interludeBoost * 0.05) *
+          Math.min(1.2, masterIntensity),
+      );
+      if (auraAlpha > 0.015) {
+        const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, auraRadius);
+        grad.addColorStop(0, this.withAlpha(preset.accentColor, auraAlpha));
+        grad.addColorStop(0.55, this.withAlpha(preset.accentColor, auraAlpha * 0.35));
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, auraRadius * 1.4, auraRadius * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    // 2. Beat-triggered shockwave & embers for high-energy genres
+    // 2. Beat Shockwave & Beat Drop bursts
     if (
       this.allowShockwaves &&
-      (style === 'slam' || style === 'pulse' || style === 'impact') &&
-      pulse > 0.42 &&
+      scene.fxShockwave &&
+      !scene.motionReduction &&
+      pulse > 0.38 &&
       nowMs - this.lastShockwaveMs > 290
     ) {
       this.lastShockwaveMs = nowMs;
@@ -386,19 +485,21 @@ export class OverlayVfxCanvas {
         x: cx,
         y: cy,
         radius: 36,
-        maxRadius: Math.min(this.width * 0.46, 420),
-        alpha: Math.min(0.45, 0.24 + pulse * 0.25),
-        color: preset.accentColor,
-        lineWidth: style === 'pulse' ? 2.2 : 2.8,
+        maxRadius: Math.min(this.width * 0.48, isDrop ? 460 : 400),
+        alpha: Math.min(0.52, (0.24 + pulse * 0.25) * (isDrop ? 1.25 : 1.0)),
+        color: isDrop ? '#ffffff' : preset.accentColor,
+        lineWidth: isDrop ? 3.4 : style === 'pulse' ? 2.2 : 2.8,
       });
 
-      const burst = Math.round((style === 'slam' ? 6 : 8) * Math.min(1.6, Math.max(0, particleDensity)));
+      const burst = Math.round(
+        (isDrop ? 10 : 6) * Math.min(1.5, Math.max(0, particleDensity * masterIntensity)),
+      );
       for (let i = 0; i < burst; i++) {
         this.pushParticle({
           x: cx + (Math.random() - 0.5) * Math.min(this.width * 0.55, 520),
           y: cy + 32 + (Math.random() - 0.5) * 20,
-          vx: (Math.random() - 0.5) * 90,
-          vy: -75 - Math.random() * 145,
+          vx: (Math.random() - 0.5) * (isDrop ? 130 : 90),
+          vy: -(isDrop ? 110 : 75) - Math.random() * 145,
           size: 1.8 + Math.random() * 2.8,
           alpha: 0.85,
           life: 0,
@@ -410,12 +511,34 @@ export class OverlayVfxCanvas {
       }
     }
 
-    // 3. Continuous ambient particles (scaled by particleDensity)
-    const maxAmbient = Math.round(44 * Math.min(1.6, Math.max(0, particleDensity)));
+    // 3. Treble Sparkles (crisp high-frequency star twinkles)
+    if (
+      scene.fxTrebleSparkles &&
+      particleDensity > 0.02 &&
+      high > 0.2 &&
+      Math.random() < Math.min(0.5, high * 0.65 * particleDensity)
+    ) {
+      this.pushParticle({
+        x: cx + (Math.random() - 0.5) * Math.min(this.width * 0.72, 760),
+        y: cy - 10 + (Math.random() - 0.5) * 110,
+        vx: (Math.random() - 0.5) * 16,
+        vy: -12 - Math.random() * 20,
+        size: 2.2 + Math.random() * 2.8,
+        alpha: Math.min(0.95, 0.55 + high * 0.45),
+        life: 0,
+        maxLife: 0.45 + Math.random() * 0.45,
+        color: Math.random() < 0.5 ? '#ffffff' : preset.accentColor,
+        kind: 'star',
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // 4. Continuous ambient particles
+    const maxAmbient = Math.round(40 * Math.min(1.5, Math.max(0, particleDensity * masterIntensity)));
     if (
       particleDensity > 0.02 &&
       this.particles.length < maxAmbient &&
-      Math.random() < (style === 'bloom' || style === 'drift' ? 0.22 : 0.12) * Math.min(1.5, particleDensity)
+      Math.random() < (style === 'bloom' || style === 'drift' ? 0.2 : 0.11) * Math.min(1.5, particleDensity)
     ) {
       const kind: Particle['kind'] =
         style === 'bloom'
@@ -430,89 +553,54 @@ export class OverlayVfxCanvas {
       this.pushParticle({
         x: cx + (Math.random() - 0.5) * Math.min(this.width * 0.78, 860),
         y: cy + (Math.random() - 0.5) * 140 + 30,
-        vx: (Math.random() - 0.5) * (kind === 'bokeh' ? 14 : 36),
-        vy: kind === 'bokeh' ? -10 - Math.random() * 16 : -22 - Math.random() * 38,
-        size: kind === 'bokeh' ? 6 + Math.random() * 12 : 2 + Math.random() * 3,
-        alpha: kind === 'bokeh' ? 0.24 : 0.58,
+        vx: (Math.random() - 0.5) * (kind === 'bokeh' ? 14 : 34),
+        vy: kind === 'bokeh' ? -10 - Math.random() * 16 : -20 - Math.random() * 34,
+        size: kind === 'bokeh' ? 6 + Math.random() * 11 : 2 + Math.random() * 2.8,
+        alpha: kind === 'bokeh' ? 0.24 : 0.56,
         life: 0,
-        maxLife: kind === 'bokeh' ? 2.6 + Math.random() * 1.8 : 1.4 + Math.random() * 1.2,
+        maxLife: kind === 'bokeh' ? 2.5 + Math.random() * 1.6 : 1.3 + Math.random() * 1.1,
         color: Math.random() < 0.25 ? '#ffffff' : preset.accentColor,
         kind,
         phase: Math.random() * Math.PI * 2,
       });
     }
 
-    // 4. Genre-Specific or User-Selected Audio Visualizer
-    const isEnergetic = style === 'pulse' || style === 'slam' || style === 'impact';
-    const visMode =
-      visualizerStyle === 'bars' ||
-      visualizerStyle === 'silk' ||
-      visualizerStyle === 'halo' ||
-      visualizerStyle === 'off'
-        ? visualizerStyle
-        : isEnergetic
-          ? 'bars'
-          : 'silk';
+    // 5. Visualizer Renderer (10 styles!)
+    this.drawVisualizer(
+      ctx,
+      scene.visualizerStyle,
+      cx,
+      cy,
+      preset,
+      bass,
+      mid,
+      high,
+      nowMs,
+      dt,
+      interludeBoost,
+    );
 
-    if (visMode === 'bars') {
-      this.drawHiFiPeakBars(
-        ctx,
-        cx,
-        this.height - 24,
-        preset,
-        bass,
-        mid,
-        high,
-        nowMs,
-        dt,
-        interludeBoost,
-      );
-    } else if (visMode === 'silk') {
-      this.drawSilkWave(
-        ctx,
-        cx,
-        this.height - 34,
-        preset,
-        bass,
-        mid,
-        high,
-        dt,
-        interludeBoost,
-      );
-    } else if (visMode === 'halo') {
-      this.drawCircularHalo(
-        ctx,
-        cx,
-        cy,
-        preset,
-        bass,
-        mid,
-        high,
-        nowMs,
-        dt,
-        interludeBoost,
-      );
-    }
-
-    // 5. Draw & update shockwaves
-    ctx.save();
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const sw = this.shockwaves[i];
-      sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, dt * 6.5) + dt * 110;
-      sw.alpha -= dt * 0.85;
-      if (sw.alpha <= 0.01 || sw.radius >= sw.maxRadius) {
-        this.shockwaves.splice(i, 1);
-        continue;
+    // 6. Shockwaves
+    if (this.shockwaves.length > 0) {
+      ctx.save();
+      for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+        const sw = this.shockwaves[i];
+        sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, dt * 6.5) + dt * 110;
+        sw.alpha -= dt * 0.85;
+        if (sw.alpha <= 0.01 || sw.radius >= sw.maxRadius) {
+          this.shockwaves.splice(i, 1);
+          continue;
+        }
+        ctx.strokeStyle = this.withAlpha(sw.color, sw.alpha);
+        ctx.lineWidth = sw.lineWidth;
+        ctx.beginPath();
+        ctx.ellipse(sw.x, sw.y, sw.radius * 1.45, sw.radius * 0.36, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      ctx.strokeStyle = this.withAlpha(sw.color, sw.alpha);
-      ctx.lineWidth = sw.lineWidth;
-      ctx.beginPath();
-      ctx.ellipse(sw.x, sw.y, sw.radius * 1.45, sw.radius * 0.36, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.restore();
     }
-    ctx.restore();
 
-    // 6. Draw & update glitch slices
+    // 7. Glitch slices
     if (this.glitchSlices.length > 0) {
       ctx.save();
       for (let i = this.glitchSlices.length - 1; i >= 0; i--) {
@@ -530,72 +618,128 @@ export class OverlayVfxCanvas {
       ctx.restore();
     }
 
-    // 7. Draw & update particles
-    ctx.save();
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const pt = this.particles[i];
-      pt.life += dt;
-      if (pt.life >= pt.maxLife) {
-        this.particles.splice(i, 1);
-        continue;
-      }
-      const prog = pt.life / pt.maxLife;
-      const fade = prog < 0.16 ? prog / 0.16 : 1 - (prog - 0.16) / 0.84;
-      const a = pt.alpha * Math.max(0, fade);
+    // 8. Particles (zero shadowBlur for 60fps WebView2!)
+    if (this.particles.length > 0) {
+      ctx.save();
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const pt = this.particles[i];
+        pt.life += dt;
+        if (pt.life >= pt.maxLife) {
+          this.particles.splice(i, 1);
+          continue;
+        }
+        const prog = pt.life / pt.maxLife;
+        const fade = prog < 0.16 ? prog / 0.16 : 1 - (prog - 0.16) / 0.84;
+        const a = pt.alpha * Math.max(0, fade);
 
-      pt.x +=
-        pt.vx * dt + Math.sin(nowMs * 0.002 + pt.phase) * (pt.kind === 'firefly' ? 18 : 6) * dt;
-      pt.y += pt.vy * dt;
-      if (pt.kind === 'ember' || pt.kind === 'spark') {
-        pt.vx *= 0.95;
-        pt.vy *= 0.96;
-      }
+        pt.x +=
+          pt.vx * dt +
+          Math.sin(nowMs * 0.002 + pt.phase) * (pt.kind === 'firefly' || pt.kind === 'dust' ? 16 : 6) * dt;
+        pt.y += pt.vy * dt;
+        if (pt.kind === 'ember' || pt.kind === 'spark' || pt.kind === 'dust') {
+          pt.vx *= 0.95;
+          pt.vy *= 0.96;
+        }
 
-      if (pt.kind === 'bokeh') {
-        const g = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, pt.size);
-        g.addColorStop(0, this.withAlpha(pt.color, a * 0.9));
-        g.addColorStop(0.55, this.withAlpha(pt.color, a * 0.32));
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (pt.kind === 'spark') {
-        ctx.strokeStyle = this.withAlpha(pt.color, a);
-        ctx.lineWidth = pt.size * 0.72;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(pt.x, pt.y);
-        ctx.lineTo(pt.x - pt.vx * 0.048, pt.y - pt.vy * 0.048);
-        ctx.stroke();
-      } else if (pt.kind === 'petal') {
-        ctx.fillStyle = this.withAlpha(pt.color, a);
-        ctx.save();
-        ctx.translate(pt.x, pt.y);
-        ctx.rotate(pt.phase + pt.life * 1.4);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, pt.size * 1.35, pt.size * 0.65, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      } else {
-        // Fast 2-pass soft halo + crisp core (avoids expensive Canvas shadowBlur)
-        ctx.fillStyle = this.withAlpha(pt.color, a * 0.28);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size * 2.4, 0, Math.PI * 2);
-        ctx.fill();
+        if (pt.kind === 'bokeh') {
+          const g = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, pt.size);
+          g.addColorStop(0, this.withAlpha(pt.color, a * 0.9));
+          g.addColorStop(0.55, this.withAlpha(pt.color, a * 0.32));
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (pt.kind === 'spark') {
+          ctx.strokeStyle = this.withAlpha(pt.color, a);
+          ctx.lineWidth = pt.size * 0.72;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(pt.x, pt.y);
+          ctx.lineTo(pt.x - pt.vx * 0.048, pt.y - pt.vy * 0.048);
+          ctx.stroke();
+        } else if (pt.kind === 'star') {
+          // Crisp 4-point twinkle star for Treble Sparkles
+          const s = pt.size * (0.7 + 0.4 * Math.sin(prog * Math.PI));
+          ctx.strokeStyle = this.withAlpha(pt.color, a);
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(pt.x - s, pt.y);
+          ctx.lineTo(pt.x + s, pt.y);
+          ctx.moveTo(pt.x, pt.y - s);
+          ctx.lineTo(pt.x, pt.y + s);
+          ctx.stroke();
+        } else if (pt.kind === 'petal') {
+          ctx.fillStyle = this.withAlpha(pt.color, a);
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(pt.phase + pt.life * 1.4);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, pt.size * 1.35, pt.size * 0.65, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          ctx.fillStyle = this.withAlpha(pt.color, a * 0.28);
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.size * 2.2, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.fillStyle = this.withAlpha(pt.color, a);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-        ctx.fill();
+          ctx.fillStyle = this.withAlpha(pt.color, a);
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
-  /**
-   * Hi-Fi Mirrored Peak-Cap Spectrum Bars (EDM / Rap / Rock).
-   */
+  private drawVisualizer(
+    ctx: CanvasRenderingContext2D,
+    visMode: string,
+    cx: number,
+    cy: number,
+    preset: ThemePreset,
+    bass: number,
+    mid: number,
+    high: number,
+    nowMs: number,
+    dt: number,
+    interludeBoost: number,
+  ) {
+    switch (visMode) {
+      case 'off':
+        return;
+      case 'bars':
+        this.drawHiFiPeakBars(ctx, cx, this.height - 24, preset, bass, mid, high, nowMs, dt, interludeBoost);
+        return;
+      case 'halo':
+        this.drawCircularHalo(ctx, cx, cy, preset, bass, mid, high, nowMs, dt, interludeBoost);
+        return;
+      case 'aurora':
+        this.drawAuroraWave(ctx, cx, this.height - 46, preset, bass, mid, high, dt, interludeBoost);
+        return;
+      case 'orbitRings':
+        this.drawOrbitRings(ctx, cx, cy, preset, bass, mid, high, nowMs, dt, interludeBoost);
+        return;
+      case 'spectrumRibbon':
+        this.drawSpectrumRibbon(ctx, cx, this.height - 40, preset, bass, mid, high, nowMs, dt, interludeBoost);
+        return;
+      case 'starfield':
+        this.drawStarfield(ctx, cx, cy, preset, bass, high, dt);
+        return;
+      case 'neonGrid':
+        this.drawNeonGrid(ctx, cx, this.height, preset, bass, dt);
+        return;
+      case 'minimalLine':
+        this.drawMinimalLine(ctx, cx, this.height - 24, preset, bass, mid, dt);
+        return;
+      case 'silk':
+      default:
+        this.drawSilkWave(ctx, cx, this.height - 34, preset, bass, mid, high, dt, interludeBoost);
+    }
+  }
+
   private drawHiFiPeakBars(
     ctx: CanvasRenderingContext2D,
     cx: number,
@@ -617,12 +761,10 @@ export class OverlayVfxCanvas {
     const t = nowMs * 0.0055;
 
     ctx.save();
-    // Single shared vertical gradient for all bars (zero per-bar allocations)
     const barGrad = ctx.createLinearGradient(0, baseY, 0, baseY - maxH);
     barGrad.addColorStop(0, this.withAlpha(preset.accentColor, 0.35));
     barGrad.addColorStop(0.78, this.withAlpha(preset.accentColor, 0.92));
     barGrad.addColorStop(1, 'rgba(255, 255, 255, 0.95)');
-    const capColor = '#ffffff';
 
     for (let i = 0; i < count; i++) {
       const distNorm = Math.abs((i - (count - 1) / 2) / ((count - 1) / 2));
@@ -661,16 +803,13 @@ export class OverlayVfxCanvas {
       if (peakH > 4.5) {
         const capY = baseY - peakH - 3.5;
         ctx.globalAlpha = Math.min(0.88, edgeFade * (0.35 + this.peakCaps[i] * 0.75));
-        ctx.fillStyle = capColor;
+        ctx.fillStyle = '#ffffff';
         ctx.fillRect(x, capY, barW, 2.2);
       }
     }
     ctx.restore();
   }
 
-  /**
-   * Fluid Silk Ribbon / Multi-Layer Audio Sine Waves (Ballad / V-Pop / Chill).
-   */
   private drawSilkWave(
     ctx: CanvasRenderingContext2D,
     cx: number,
@@ -766,10 +905,6 @@ export class OverlayVfxCanvas {
     ctx.restore();
   }
 
-  /**
-   * Circular Halo / Sci-Fi Orbit Ring Visualizer behind the lyrics.
-   * Uses fast 2-pass strokes with zero shadowBlur for silky 60fps performance.
-   */
   private drawCircularHalo(
     ctx: CanvasRenderingContext2D,
     cx: number,
@@ -789,7 +924,6 @@ export class OverlayVfxCanvas {
     this.wavePhase += dt * (0.45 + bass * 0.9);
 
     ctx.save();
-    // Subtle inner luminous orbit ring (2-pass soft halo + crisp core)
     ctx.beginPath();
     ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
     ctx.strokeStyle = this.withAlpha(preset.accentColor, 0.16 + bass * 0.14);
@@ -802,7 +936,6 @@ export class OverlayVfxCanvas {
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Symmetrical mirrored radial spectrum spikes around the orbit ring
     ctx.lineCap = 'round';
     const half = count / 2;
     for (let i = 0; i < count; i++) {
@@ -829,16 +962,310 @@ export class OverlayVfxCanvas {
       const y1 = cy + sinA * (baseR + 3 + spike);
 
       const alpha = Math.min(0.82, 0.24 + this.haloBars[i] * 0.65);
-      ctx.strokeStyle = this.withAlpha(
-        this.haloBars[i] > 0.65 ? '#ffffff' : preset.accentColor,
-        alpha,
-      );
+      ctx.strokeStyle = this.withAlpha(this.haloBars[i] > 0.65 ? '#ffffff' : preset.accentColor, alpha);
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /** Aurora Wave — multi-color Northern Lights ribbons */
+  private drawAuroraWave(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    baseY: number,
+    preset: ThemePreset,
+    bass: number,
+    mid: number,
+    high: number,
+    dt: number,
+    interludeBoost: number,
+  ) {
+    const energy = Math.max(0.1, bass * 0.45 + mid * 0.4 + high * 0.25 + interludeBoost * 0.2);
+    this.wavePhase += dt * (0.95 + energy * 1.4);
+    const spanW = Math.min(this.width * 0.86, 860);
+    const leftX = cx - spanW * 0.5;
+    const rightX = cx + spanW * 0.5;
+    const segs = 36;
+
+    const ribbons = [
+      { c1: preset.accentColor, c2: '#38BDF8', amp: 16 + energy * 24, freq: 1.4, shift: 0, alpha: 0.26, thick: 22 },
+      { c1: '#A855F7', c2: '#34D399', amp: 12 + mid * 22, freq: 2.1, shift: 2.2, alpha: 0.2, thick: 16 },
+      { c1: '#F472B6', c2: preset.accentColor, amp: 8 + high * 18, freq: 2.9, shift: 4.1, alpha: 0.16, thick: 10 },
+    ];
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const r of ribbons) {
+      const grad = ctx.createLinearGradient(leftX, baseY, rightX, baseY);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(0.25, this.withAlpha(r.c1, r.alpha));
+      grad.addColorStop(0.75, this.withAlpha(r.c2, r.alpha));
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const x = leftX + u * spanW;
+        const env = Math.sin(u * Math.PI);
+        const y = baseY + Math.sin(u * Math.PI * 2 * r.freq + this.wavePhase + r.shift) * r.amp * env * env;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = r.thick;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Orbit Rings — 3 rhythmic tilted orbital rings with glowing satellites */
+  private drawOrbitRings(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    preset: ThemePreset,
+    bass: number,
+    mid: number,
+    high: number,
+    nowMs: number,
+    dt: number,
+    interludeBoost: number,
+  ) {
+    this.wavePhase += dt * (1.2 + bass * 2.1);
+    const t = nowMs * 0.0014;
+    const rings = [
+      { rx: Math.min(this.width * 0.3, 280) * (1 + bass * 0.12), ry: 52 * (1 + bass * 0.15), rot: 0.18, speed: 1.0, color: preset.accentColor, alpha: 0.45 },
+      { rx: Math.min(this.width * 0.24, 220) * (1 + mid * 0.1), ry: 68 * (1 + mid * 0.12), rot: -0.24, speed: -1.35, color: '#38BDF8', alpha: 0.35 },
+      { rx: Math.min(this.width * 0.18, 165) * (1 + high * 0.12 + interludeBoost * 0.08), ry: 42, rot: 0.42, speed: 1.75, color: '#ffffff', alpha: 0.3 },
+    ];
+
+    ctx.save();
+    for (const ring of rings) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(ring.rot + Math.sin(t * 0.6) * 0.06);
+
+      ctx.strokeStyle = this.withAlpha(ring.color, ring.alpha * 0.4);
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, ring.rx, ring.ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = this.withAlpha(ring.color, ring.alpha);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, ring.rx, ring.ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Orbiting glowing node
+      const ang = this.wavePhase * ring.speed;
+      const nx = Math.cos(ang) * ring.rx;
+      const ny = Math.sin(ang) * ring.ry;
+      ctx.fillStyle = this.withAlpha(ring.color, 0.32);
+      ctx.beginPath();
+      ctx.arc(nx, ny, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(nx, ny, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /** Spectrum Ribbon — filled mirrored frequency wave ribbon */
+  private drawSpectrumRibbon(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    baseY: number,
+    preset: ThemePreset,
+    bass: number,
+    mid: number,
+    high: number,
+    nowMs: number,
+    dt: number,
+    interludeBoost: number,
+  ) {
+    this.wavePhase += dt * (2.0 + bass * 2.5);
+    const spanW = Math.min(this.width * 0.76, 760);
+    const leftX = cx - spanW * 0.5;
+    const rightX = cx + spanW * 0.5;
+    const segs = 40;
+    const maxH = (22 + bass * 26) * (1 + interludeBoost * 0.25);
+    const t = nowMs * 0.004;
+
+    const grad = ctx.createLinearGradient(leftX, baseY, rightX, baseY);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.2, this.withAlpha(preset.accentColor, 0.35));
+    grad.addColorStop(0.5, this.withAlpha('#ffffff', 0.48));
+    grad.addColorStop(0.8, this.withAlpha(preset.accentColor, 0.35));
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const x = leftX + u * spanW;
+      const dist = Math.abs(u - 0.5) * 2;
+      const band = dist < 0.35 ? bass : dist < 0.7 ? mid : high;
+      const env = Math.sin(u * Math.PI);
+      const h = (4 + band * maxH * (0.65 + 0.35 * Math.sin(t * 2 + i * 0.55))) * env;
+      if (i === 0) ctx.moveTo(x, baseY - h);
+      else ctx.lineTo(x, baseY - h);
+    }
+    for (let i = segs; i >= 0; i--) {
+      const u = i / segs;
+      const x = leftX + u * spanW;
+      const dist = Math.abs(u - 0.5) * 2;
+      const band = dist < 0.35 ? bass : dist < 0.7 ? mid : high;
+      const env = Math.sin(u * Math.PI);
+      const h = (4 + band * maxH * 0.55 * (0.65 + 0.35 * Math.cos(t * 2 + i * 0.55))) * env;
+      ctx.lineTo(x, baseY + h);
+    }
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Starfield — depth-projected audio-reactive stars */
+  private drawStarfield(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    preset: ThemePreset,
+    bass: number,
+    high: number,
+    dt: number,
+  ) {
+    const boost = 0.45 + bass * 2.4;
+    ctx.save();
+    for (const s of this.stars) {
+      s.z -= dt * s.speed * boost;
+      if (s.z <= 0.04) {
+        s.x = (Math.random() - 0.5) * 2;
+        s.y = (Math.random() - 0.5) * 2;
+        s.z = 1.0;
+      }
+      const px = cx + (s.x / s.z) * (this.width * 0.36);
+      const py = cy + (s.y / s.z) * (this.height * 0.42);
+      if (px < 0 || px > this.width || py < 0 || py > this.height) {
+        s.z = 1.0;
+        continue;
+      }
+      const depth = 1 - s.z;
+      const r = 0.8 + depth * (2.2 + high * 1.4);
+      const a = Math.min(0.9, depth * 0.85);
+      ctx.fillStyle = this.withAlpha(depth > 0.72 ? '#ffffff' : preset.accentColor, a);
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** Neon Grid — retro synthwave perspective horizon grid */
+  private drawNeonGrid(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    height: number,
+    preset: ThemePreset,
+    bass: number,
+    dt: number,
+  ) {
+    const horizonY = height * 0.56;
+    const bottomY = height - 4;
+    const span = Math.min(this.width * 0.82, 880);
+    this.gridOffset = (this.gridOffset + dt * (0.9 + bass * 2.4)) % 1;
+
+    ctx.save();
+    // Horizon glow line
+    const hGrad = ctx.createLinearGradient(cx - span * 0.5, horizonY, cx + span * 0.5, horizonY);
+    hGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    hGrad.addColorStop(0.5, this.withAlpha(preset.accentColor, 0.55 + bass * 0.3));
+    hGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.strokeStyle = hGrad;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - span * 0.5, horizonY);
+    ctx.lineTo(cx + span * 0.5, horizonY);
+    ctx.stroke();
+
+    // Perspective vertical rays
+    const cols = 10;
+    ctx.lineWidth = 1;
+    for (let i = -cols / 2; i <= cols / 2; i++) {
+      const ratio = i / (cols / 2);
+      const topX = cx + ratio * (span * 0.24);
+      const botX = cx + ratio * (span * 0.52);
+      const alpha = (1 - Math.abs(ratio) * 0.72) * (0.26 + bass * 0.22);
+      ctx.strokeStyle = this.withAlpha(preset.accentColor, alpha);
+      ctx.beginPath();
+      ctx.moveTo(topX, horizonY);
+      ctx.lineTo(botX, bottomY);
+      ctx.stroke();
+    }
+
+    // Scrolling horizontal depth lines
+    const rows = 6;
+    for (let r = 0; r < rows; r++) {
+      const prog = ((r + this.gridOffset) / rows);
+      const eased = prog * prog;
+      const y = horizonY + eased * (bottomY - horizonY);
+      const halfW = span * (0.24 + eased * 0.28);
+      const alpha = (0.14 + eased * 0.32) * (1 + bass * 0.4);
+      ctx.strokeStyle = this.withAlpha(preset.accentColor, Math.min(0.65, alpha));
+      ctx.beginPath();
+      ctx.moveTo(cx - halfW, y);
+      ctx.lineTo(cx + halfW, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Minimal Line — ultra-thin distraction-free audio hairline */
+  private drawMinimalLine(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    baseY: number,
+    preset: ThemePreset,
+    bass: number,
+    mid: number,
+    dt: number,
+  ) {
+    this.wavePhase += dt * (1.6 + mid * 2.2);
+    const spanW = Math.min(this.width * 0.58, 540);
+    const leftX = cx - spanW * 0.5;
+    const rightX = cx + spanW * 0.5;
+    const segs = 36;
+    const amp = 3 + (bass * 0.5 + mid * 0.7) * 12;
+
+    const grad = ctx.createLinearGradient(leftX, baseY, rightX, baseY);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.2, this.withAlpha(preset.accentColor, 0.55));
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.75)');
+    grad.addColorStop(0.8, this.withAlpha(preset.accentColor, 0.55));
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+    ctx.save();
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const x = leftX + u * spanW;
+      const env = Math.sin(u * Math.PI);
+      const y = baseY + Math.sin(u * Math.PI * 3 + this.wavePhase) * amp * env * env;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
     ctx.restore();
   }
 

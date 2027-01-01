@@ -121,6 +121,27 @@ fn default_quality_preset() -> String {
     "high".to_string()
 }
 
+fn default_intensity() -> f32 {
+    0.85
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomScene {
+    pub id: String,
+    pub name: String,
+    pub text_effect: String,
+    pub line_transition: String,
+    pub visualizer_style: String,
+    pub fx_shockwave: bool,
+    pub fx_bass_aura: bool,
+    pub fx_treble_sparkles: bool,
+    pub fx_beat_drop: bool,
+    pub fx_energy_curve: bool,
+    pub fx_intensity: f32,
+    pub glass_backdrop: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -164,6 +185,28 @@ pub struct AppConfig {
     pub adaptive_fps: bool,
     #[serde(default = "default_quality_preset")]
     pub quality_preset: String,
+    #[serde(default = "default_auto")]
+    pub scene_mode: String,
+    #[serde(default = "default_auto")]
+    pub text_effect: String,
+    #[serde(default = "default_auto")]
+    pub line_transition: String,
+    #[serde(default = "default_true")]
+    pub fx_shockwave: bool,
+    #[serde(default = "default_true")]
+    pub fx_bass_aura: bool,
+    #[serde(default = "default_true")]
+    pub fx_treble_sparkles: bool,
+    #[serde(default = "default_true")]
+    pub fx_beat_drop: bool,
+    #[serde(default = "default_true")]
+    pub fx_energy_curve: bool,
+    #[serde(default = "default_intensity")]
+    pub fx_intensity: f32,
+    #[serde(default)]
+    pub motion_reduction: bool,
+    #[serde(default)]
+    pub custom_scenes: Vec<CustomScene>,
     pub demo_mode: bool,
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
@@ -201,6 +244,17 @@ impl Default for AppConfig {
             sleep_after_pause_min: default_sleep_minutes(),
             adaptive_fps: true,
             quality_preset: default_quality_preset(),
+            scene_mode: "auto".to_string(),
+            text_effect: "auto".to_string(),
+            line_transition: "auto".to_string(),
+            fx_shockwave: true,
+            fx_bass_aura: true,
+            fx_treble_sparkles: true,
+            fx_beat_drop: true,
+            fx_energy_curve: true,
+            fx_intensity: default_intensity(),
+            motion_reduction: false,
+            custom_scenes: Vec::new(),
             demo_mode: false,
             overlay_x: None,
             overlay_y: None,
