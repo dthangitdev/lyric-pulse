@@ -42,6 +42,14 @@ export class OverlayRenderer {
     fxBeatDrop: true,
     fxEnergyCurve: true,
     fxIntensity: 0.85,
+    fxGradientFlow: true,
+    fxGradientFlowIntensity: 0.75,
+    fxMotionTrails: false,
+    fxMotionTrailsIntensity: 0.75,
+    fxSoftSpotlight: true,
+    fxSoftSpotlightIntensity: 0.75,
+    fxFreqParticles: true,
+    fxFreqParticlesIntensity: 0.75,
     motionReduction: false,
   };
   private parsedLyrics: ParsedLyrics = { isSynced: false, fileOffsetMs: 0, lines: [] };
@@ -73,10 +81,13 @@ export class OverlayRenderer {
   private rafId = 0;
   private pausedSinceMs: number | null = null;
   private isSleeping = false;
-  private lastRenderPerf = 0;
+  private lastTickPerf = 0;
+  private frameAccumMs = 0;
   private perfFrames = 0;
   private perfWindowStart = performance.now();
   private perfFrameTimeAccum = 0;
+  private slowSecStreak = 0;
+  private effectiveQuality = 'high';
   private currentTargetFps = 60;
   private demoStartTimeMs = performance.now();
   private currentDemoTrackId = DEMO_TRACKS[0].id;
@@ -216,12 +227,15 @@ export class OverlayRenderer {
     this.activePreset = preset;
     this.activeScene = resolveVfxScene(state.config, state.activePresetId);
 
-    // Reposition mode frame, Cinematic 3-line mode, Glass Pill & Quality Preset
+    // Reposition mode frame, Cinematic 3-line mode, Glass Pill, Readability Mode & Quality Preset
     this.stageEl.classList.toggle('reposition-mode', !state.config.clickThrough);
     this.stageEl.classList.toggle('motion-reduced', this.activeScene.motionReduction);
+    this.stageEl.classList.toggle('readability-mode', Boolean(state.config.readabilityMode));
     this.shellEl.classList.toggle('cinematic-mode', Boolean(state.config.cinematicMultiLine));
     this.shellEl.classList.toggle('glass-pill', Boolean(state.config.glassBackdrop));
-    this.vfx.setQuality(state.config.qualityPreset || 'high');
+    this.effectiveQuality = state.config.qualityPreset || 'high';
+    this.slowSecStreak = 0;
+    this.vfx.setQuality(this.effectiveQuality);
     this.syncPlaybackSleepState();
 
     // Apply CSS variables from effective Theme Preset + user config
@@ -348,6 +362,8 @@ export class OverlayRenderer {
 
   private ensureLoopRunning() {
     if (this.rafId !== 0) return;
+    this.lastTickPerf = performance.now();
+    this.frameAccumMs = 0;
     const tick = (nowPerf: number) => {
       if (this.isSleeping) {
         this.rafId = 0;
@@ -355,20 +371,24 @@ export class OverlayRenderer {
       }
       this.rafId = requestAnimationFrame(tick);
 
-      // Adaptive FPS throttling (60 FPS active / 30 FPS calm or Low quality)
-      const quality = this.state?.config.qualityPreset || 'high';
+      // P0: Time-accumulator frame pacing accurately caps 60 or 30 FPS across 60/75/120/144/165/240 Hz monitors
+      const dtTick = Math.min(100, Math.max(0, nowPerf - this.lastTickPerf));
+      this.lastTickPerf = nowPerf;
+
+      const quality = this.effectiveQuality;
       const adaptive = this.state?.config.adaptiveFps ?? true;
       const isCalm =
         !this.audio.active || (this.audio.rms < 0.08 && this.audio.beatPulse < 0.16 && !this.isInterludeActive);
       const targetFps = quality === 'low' || (adaptive && isCalm) ? 30 : 60;
       this.currentTargetFps = targetFps;
 
-      // Enforce frame pacing for BOTH 60 FPS (prevents 120/144/240Hz over-rendering) and 30 FPS
-      const minIntervalMs = targetFps === 30 ? 31.5 : 15.2;
-      if (nowPerf - this.lastRenderPerf < minIntervalMs) {
+      const targetStepMs = targetFps === 30 ? 1000 / 30 : 1000 / 60;
+      this.frameAccumMs += dtTick;
+      // Allow slight 1.2ms tolerance so native 60Hz vsync never drops a frame
+      if (this.frameAccumMs + 1.2 < targetStepMs) {
         return;
       }
-      this.lastRenderPerf = nowPerf;
+      this.frameAccumMs = this.frameAccumMs % targetStepMs;
 
       const t0 = performance.now();
       this.renderFrame(nowPerf);
@@ -380,6 +400,25 @@ export class OverlayRenderer {
       if (elapsed >= 1000) {
         const fps = Math.round((this.perfFrames * 1000) / elapsed);
         const avgMs = Number((this.perfFrameTimeAccum / Math.max(1, this.perfFrames)).toFixed(2));
+
+        // P2: Auto Quality — gracefully step down quality if render frame time stays > 11ms for 4s
+        if (this.state?.config.autoQuality) {
+          if (avgMs > 11.0) {
+            this.slowSecStreak++;
+            if (this.slowSecStreak >= 4) {
+              this.slowSecStreak = 0;
+              const order = ['ultra', 'high', 'balanced', 'low'];
+              const idx = order.indexOf(this.effectiveQuality);
+              if (idx >= 0 && idx < order.length - 1) {
+                this.effectiveQuality = order[idx + 1];
+                this.vfx.setQuality(this.effectiveQuality);
+              }
+            }
+          } else {
+            this.slowSecStreak = Math.max(0, this.slowSecStreak - 1);
+          }
+        }
+
         const memInfo = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
         const memoryMb = memInfo ? Math.round(memInfo.usedJSHeapSize / (1024 * 1024)) : null;
         void bridge.emitPerfMetrics({
@@ -388,7 +427,7 @@ export class OverlayRenderer {
           frameTimeMs: avgMs,
           particles: this.vfx.getParticleCount(),
           sleeping: false,
-          quality,
+          quality: this.effectiveQuality,
           memoryMb,
         });
         this.perfFrames = 0;
@@ -472,6 +511,7 @@ export class OverlayRenderer {
       window.clearTimeout(this.glitchResetTimer);
       this.glitchResetTimer = null;
     }
+    this.vfx.destroy();
   }
 
   private getEffectivePositionMs(nowPerf: number): number {
@@ -628,18 +668,36 @@ export class OverlayRenderer {
         const reactivity = this.state?.config.beatReactivity ?? 1.0;
         const density = this.state?.config.particleDensity ?? 1.0;
         const fxScale = this.activeScene.fxIntensity * (this.activeScene.motionReduction ? 0.35 : 1.0);
-        if (wordEl && reactivity > 0.05 && density > 0.02 && fxScale > 0.05) {
+        if (wordEl) {
           const rect = wordEl.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
-            this.vfx.spawnWordParticles(
-              rect.left + rect.width * 0.5,
-              rect.top + rect.height * 0.5,
-              rect.width,
-              this.activePreset,
-              reactivity * density * fxScale,
-              this.audio.beatPulse,
-              this.activeScene.textEffect === 'goldenDust',
-            );
+            const wx = rect.left + rect.width * 0.5;
+            const wy = rect.top + rect.height * 0.5;
+            // P1: Update Soft Spotlight target to smoothly follow active singing word
+            if (this.activeScene.fxSoftSpotlight) {
+              this.vfx.setSpotlightTarget(wx, wy, rect.width);
+            }
+            // P1: Spawn short Motion Trail behind moving word highlight
+            if (this.activeScene.fxMotionTrails && !this.activeScene.motionReduction) {
+              this.vfx.spawnMotionTrail(
+                wx,
+                wy,
+                rect.width,
+                this.activePreset,
+                this.activeScene.fxMotionTrailsIntensity * this.activeScene.fxIntensity,
+              );
+            }
+            if (reactivity > 0.05 && density > 0.02 && fxScale > 0.05) {
+              this.vfx.spawnWordParticles(
+                wx,
+                wy,
+                rect.width,
+                this.activePreset,
+                reactivity * density * fxScale,
+                this.audio.beatPulse,
+                this.activeScene.textEffect === 'goldenDust',
+              );
+            }
           }
         }
       }
@@ -889,7 +947,7 @@ export class OverlayRenderer {
     const p = this.activePreset;
     const scene = this.activeScene;
 
-    // Render Canvas VFX (all 10 visualizers, Energy Curve, Treble Sparkles, Beat Drop, Shockwaves)
+    // Render Canvas VFX (11 visualizers, Gradient Flow, Spotlight, Motion Trails, Frequency Particles)
     this.vfx.render(
       nowPerf,
       p,
@@ -898,6 +956,7 @@ export class OverlayRenderer {
       this.isInterludeActive ? 1 : 0,
       scene,
       density,
+      this.state?.albumPalette || [],
     );
 
     if (this.beatBars.length === 3) {

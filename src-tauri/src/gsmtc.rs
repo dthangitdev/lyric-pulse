@@ -51,9 +51,9 @@ pub fn poll_current_media() -> Option<RawMediaSnapshot> {
     }
 }
 
-/// Fetches the current session's album art thumbnail (resized PNG data URI) and extracts
-/// a vibrant, readable adaptive accent hex color (`#RRGGBB`) for the overlay.
-pub fn fetch_current_album_visuals() -> Option<(String, String)> {
+/// Fetches the current session's album art thumbnail (resized PNG data URI),
+/// primary vibrant accent color (`#RRGGBB`), and a 4-color harmonious palette for Gradient Flow.
+pub fn fetch_current_album_visuals() -> Option<(String, String, Vec<String>)> {
     #[cfg(target_os = "windows")]
     {
         let raw_bytes = winrt_impl::fetch_gsmtc_thumbnail_bytes()?;
@@ -66,11 +66,17 @@ pub fn fetch_current_album_visuals() -> Option<(String, String)> {
 }
 
 /// Decodes raw thumbnail bytes, resizes to a lightweight 72x72 PNG data URI,
-/// and computes a luminous vibrant accent hex color suitable for dark Live Wallpapers.
-pub fn extract_album_visuals(raw_bytes: &[u8]) -> Option<(String, String)> {
+/// and computes a luminous primary accent color plus a 4-color album palette.
+pub fn extract_album_visuals(raw_bytes: &[u8]) -> Option<(String, String, Vec<String>)> {
     let img = image::load_from_memory(raw_bytes).ok()?;
     let small = img.resize_to_fill(72, 72, FilterType::Triangle);
     let rgb = small.to_rgb8();
+
+    // 6 hue buckets (60° each) to extract diverse harmonious colors from the artwork
+    let mut bucket_r = [0.0f64; 6];
+    let mut bucket_g = [0.0f64; 6];
+    let mut bucket_b = [0.0f64; 6];
+    let mut bucket_w = [0.0f64; 6];
 
     let mut sum_r = 0.0f64;
     let mut sum_g = 0.0f64;
@@ -87,27 +93,35 @@ pub fn extract_album_visuals(raw_bytes: &[u8]) -> Option<(String, String)> {
         let sat = if max_c > 0.001 { delta / max_c } else { 0.0 };
         let lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-        // Skip near-black shadows and blown-out white pixels
-        if lum < 0.14 || lum > 0.94 {
+        if lum < 0.12 || lum > 0.94 {
             continue;
         }
-        // Favor saturated, colorful pixels from the album artwork
         let w = (sat * sat * 4.0 + 0.12) * (1.0 - (lum - 0.55).abs());
         sum_r += r * w;
         sum_g += g * w;
         sum_b += b * w;
         weight_total += w;
+
+        let hue = if delta < 0.001 {
+            0.0
+        } else if (max_c - r).abs() < 1e-6 {
+            60.0 * (((g - b) / delta).rem_euclid(6.0))
+        } else if (max_c - g).abs() < 1e-6 {
+            60.0 * (((b - r) / delta) + 2.0)
+        } else {
+            60.0 * (((r - g) / delta) + 4.0)
+        };
+        let bi = ((hue / 60.0).floor() as usize).min(5);
+        bucket_r[bi] += r * w;
+        bucket_g[bi] += g * w;
+        bucket_b[bi] += b * w;
+        bucket_w[bi] += w;
     }
 
-    let accent_hex = if weight_total > 0.01 {
-        let mut r = sum_r / weight_total;
-        let mut g = sum_g / weight_total;
-        let mut b = sum_b / weight_total;
-
-        // Gently lift luminance so the accent color is always luminous and legible on dark desktops
+    let lift_to_hex = |mut r: f64, mut g: f64, mut b: f64| -> String {
         let lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if lum < 0.58 && lum > 0.01 {
-            let boost = (0.64 / lum).min(1.85);
+        if lum < 0.54 && lum > 0.01 {
+            let boost = (0.60 / lum).min(1.85);
             r = (r * boost).min(1.0);
             g = (g * boost).min(1.0);
             b = (b * boost).min(1.0);
@@ -118,16 +132,46 @@ pub fn extract_album_visuals(raw_bytes: &[u8]) -> Option<(String, String)> {
             (g * 255.0).round() as u8,
             (b * 255.0).round() as u8
         )
+    };
+
+    let accent_hex = if weight_total > 0.01 {
+        lift_to_hex(sum_r / weight_total, sum_g / weight_total, sum_b / weight_total)
     } else {
         "#FBBF24".to_string()
     };
+
+    let mut ranked_buckets: Vec<(usize, f64)> = bucket_w
+        .iter()
+        .enumerate()
+        .filter(|(_, &w)| w > 0.05)
+        .map(|(i, &w)| (i, w))
+        .collect();
+    ranked_buckets.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut palette: Vec<String> = Vec::with_capacity(4);
+    palette.push(accent_hex.clone());
+    for (bi, w) in ranked_buckets.into_iter().take(4) {
+        let hex = lift_to_hex(bucket_r[bi] / w, bucket_g[bi] / w, bucket_b[bi] / w);
+        if !palette.iter().any(|p| p == &hex) {
+            palette.push(hex);
+        }
+        if palette.len() >= 4 {
+            break;
+        }
+    }
+    while palette.len() < 3 {
+        palette.push(match palette.len() {
+            1 => "#38BDF8".to_string(),
+            _ => "#A855F7".to_string(),
+        });
+    }
 
     let mut png_bytes = Vec::new();
     let mut cursor = Cursor::new(&mut png_bytes);
     small.write_to(&mut cursor, ImageFormat::Png).ok()?;
     let data_url = format!("data:image/png;base64,{}", BASE64.encode(&png_bytes));
 
-    Some((data_url, accent_hex))
+    Some((data_url, accent_hex, palette))
 }
 
 #[cfg(target_os = "windows")]

@@ -44,28 +44,51 @@ interface Star {
   speed: number;
 }
 
+interface MotionTrail {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  width: number;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
 const BAR_COUNT = 28;
 const STAR_COUNT = 44;
 
 export class OverlayVfxCanvas {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private boundResize: () => void;
   private width = 1160;
   private height = 340;
   private renderScale = 1;
   private maxParticles = 64;
+  private radialBands = 48;
   private allowShockwaves = true;
   private quality = 'high';
 
   private particles: Particle[] = [];
   private shockwaves: Shockwave[] = [];
   private glitchSlices: GlitchSlice[] = [];
+  private trails: MotionTrail[] = [];
   private stars: Star[] = [];
   private specBars: number[] = new Array(BAR_COUNT).fill(0);
   private peakCaps: number[] = new Array(BAR_COUNT).fill(0);
   private peakHold: number[] = new Array(BAR_COUNT).fill(0);
   private haloBars: number[] = new Array(48).fill(0);
+  private radialSmoothed: number[] = new Array(64).fill(0);
+  private spotX = 0;
+  private spotY = 0;
+  private spotTargetX = 0;
+  private spotTargetY = 0;
+  private spotWidth = 120;
+  private spotActive = false;
   private wavePhase = 0;
+  private gradientPhase = 0;
   private gridOffset = 0;
   private rollingEnergy = 0.25;
   private lastShockwaveMs = 0;
@@ -79,8 +102,19 @@ export class OverlayVfxCanvas {
     }
     this.ctx = ctx;
     this.initStars();
+    this.boundResize = () => this.resize();
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    this.spotX = this.width * 0.5;
+    this.spotY = this.height * 0.5;
+    this.spotTargetX = this.spotX;
+    this.spotTargetY = this.spotY;
+    window.addEventListener('resize', this.boundResize);
+  }
+
+  /** P0: Cleanly detaches resize listener and clears all GPU/Canvas buffers. */
+  public destroy() {
+    window.removeEventListener('resize', this.boundResize);
+    this.clear();
   }
 
   private initStars() {
@@ -100,18 +134,22 @@ export class OverlayVfxCanvas {
     this.quality = quality;
     if (quality === 'low') {
       this.maxParticles = 18;
+      this.radialBands = 32;
       this.allowShockwaves = false;
       this.renderScale = 0.75;
     } else if (quality === 'balanced') {
       this.maxParticles = 40;
+      this.radialBands = 48;
       this.allowShockwaves = true;
       this.renderScale = 1;
     } else if (quality === 'ultra') {
       this.maxParticles = 96;
+      this.radialBands = 64;
       this.allowShockwaves = true;
       this.renderScale = Math.min(window.devicePixelRatio || 1, 1.5);
     } else {
       this.maxParticles = 64;
+      this.radialBands = 48;
       this.allowShockwaves = true;
       this.renderScale = 1;
     }
@@ -119,6 +157,32 @@ export class OverlayVfxCanvas {
       this.particles.length = this.maxParticles;
     }
     this.resize();
+  }
+
+  public setSpotlightTarget(x: number, y: number, width: number) {
+    this.spotTargetX = x;
+    this.spotTargetY = y;
+    this.spotWidth = Math.max(60, Math.min(240, width * 1.4));
+    this.spotActive = true;
+  }
+
+  public spawnMotionTrail(x: number, y: number, width: number, preset: ThemePreset, intensity: number) {
+    if (intensity <= 0.04) return;
+    const maxTrails = this.quality === 'low' ? 4 : this.quality === 'ultra' ? 16 : 10;
+    if (this.trails.length >= maxTrails) {
+      this.trails.shift();
+    }
+    this.trails.push({
+      x,
+      y,
+      vx: -38 - Math.random() * 28,
+      vy: (Math.random() - 0.5) * 14,
+      width: Math.max(36, Math.min(width * 1.15, 180)),
+      alpha: Math.min(0.45, 0.28 * intensity),
+      life: 0,
+      maxLife: 0.34,
+      color: preset.accentColor,
+    });
   }
 
   public getParticleCount(): number {
@@ -133,10 +197,13 @@ export class OverlayVfxCanvas {
     this.particles.length = 0;
     this.shockwaves.length = 0;
     this.glitchSlices.length = 0;
+    this.trails.length = 0;
     this.specBars.fill(0);
     this.peakCaps.fill(0);
     this.peakHold.fill(0);
     this.haloBars.fill(0);
+    this.radialSmoothed.fill(0);
+    this.spotActive = false;
     this.ctx.clearRect(0, 0, this.width, this.height);
   }
 
@@ -412,9 +479,11 @@ export class OverlayVfxCanvas {
     interludeBoost = 0,
     scene: ResolvedVfxScene,
     particleDensity = 1.0,
+    albumPalette: string[] = [],
   ) {
     const dt = Math.min(0.05, Math.max(0.004, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
+    const motionScale = scene.motionReduction ? 0.3 : 1.0;
 
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
@@ -424,31 +493,71 @@ export class OverlayVfxCanvas {
       this.particles.length = 0;
       this.shockwaves.length = 0;
       this.glitchSlices.length = 0;
+      this.trails.length = 0;
       return;
     }
 
-    // Rolling ~4s Energy Curve (organically scales VFX with song energy)
-    const instantEnergy = audio.active ? audio.rms * 0.75 + audio.bass * 0.55 : 0.1;
-    const alphaSmooth = Math.min(1, dt * 0.55);
+    // Prefer Rust-computed Energy Curve when available; fall back gracefully on silence/missing audio
+    const hasAudio = audio.active && (audio.rms > 0.008 || audio.bass > 0.01);
+    const instantEnergy = hasAudio
+      ? typeof audio.energyCurve === 'number' && audio.energyCurve > 0
+        ? audio.energyCurve
+        : audio.rms * 0.75 + audio.bass * 0.55
+      : 0.08;
+    const alphaSmooth = Math.min(1, dt * 0.65);
     this.rollingEnergy = this.rollingEnergy * (1 - alphaSmooth) + instantEnergy * alphaSmooth;
     const energyFactor = scene.fxEnergyCurve
-      ? Math.max(0.45, Math.min(1.4, 0.55 + this.rollingEnergy * 1.45))
+      ? Math.max(0.42, Math.min(1.4, 0.52 + this.rollingEnergy * 1.45))
       : 1.0;
 
     const effectiveReact = reactivity * masterIntensity * energyFactor;
     const cx = this.width * 0.5;
     const cy = this.height * 0.52;
     const style = preset.animationStyle;
-    const bass = audio.active ? audio.bass * effectiveReact : 0;
-    const mid = audio.active ? audio.mid * effectiveReact : 0;
-    const high = audio.active ? audio.high * effectiveReact : 0;
-    const pulse = audio.active ? audio.beatPulse * effectiveReact : 0;
+    const bass = hasAudio ? audio.bass * effectiveReact : 0.04;
+    const mid = hasAudio ? audio.mid * effectiveReact : 0.03;
+    const high = hasAudio ? audio.high * effectiveReact : 0.02;
+    const pulse = hasAudio ? audio.beatPulse * effectiveReact : 0;
     const isDrop =
       scene.fxBeatDrop &&
       !scene.motionReduction &&
-      audio.active &&
-      audio.bass > 0.52 &&
-      audio.beatPulse > 0.48;
+      hasAudio &&
+      (audio.beatDetected || audio.beatPulse > 0.48) &&
+      audio.bass > 0.5;
+
+    // 0. Gradient Flow (slow-moving 3-5 color album palette gradient)
+    if (scene.fxGradientFlow && scene.fxGradientFlowIntensity > 0.02) {
+      this.drawGradientFlow(
+        ctx,
+        cx,
+        cy,
+        preset,
+        albumPalette,
+        dt * motionScale,
+        scene.fxGradientFlowIntensity * masterIntensity,
+        bass,
+      );
+    }
+
+    // 0b. Soft Spotlight (smoothly tracks active singing word)
+    if (scene.fxSoftSpotlight && this.spotActive && scene.fxSoftSpotlightIntensity > 0.02) {
+      const lerp = Math.min(1, dt * (scene.motionReduction ? 5 : 11));
+      this.spotX += (this.spotTargetX - this.spotX) * lerp;
+      this.spotY += (this.spotTargetY - this.spotY) * lerp;
+      const spotR = this.spotWidth * (0.95 + bass * 0.25);
+      const spotAlpha = Math.min(
+        0.36,
+        (0.16 + pulse * 0.12) * scene.fxSoftSpotlightIntensity * masterIntensity,
+      );
+      const sg = ctx.createRadialGradient(this.spotX, this.spotY, 4, this.spotX, this.spotY, spotR);
+      sg.addColorStop(0, this.withAlpha('#ffffff', spotAlpha * 0.72));
+      sg.addColorStop(0.42, this.withAlpha(preset.accentColor, spotAlpha));
+      sg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.ellipse(this.spotX, this.spotY, spotR, spotR * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // 1. Bass Aura (expands & breathes with bass)
     if (scene.fxBassAura) {
@@ -565,7 +674,38 @@ export class OverlayVfxCanvas {
       });
     }
 
-    // 5. Visualizer Renderer (10 styles!)
+    // 4b. Frequency Particles (Bass = launch force, Mid = horizontal drift/swirl, Treble = brightness/size)
+    if (
+      scene.fxFreqParticles &&
+      scene.fxFreqParticlesIntensity > 0.02 &&
+      particleDensity > 0.02 &&
+      hasAudio &&
+      this.particles.length < this.maxParticles
+    ) {
+      const fpInt = scene.fxFreqParticlesIntensity * masterIntensity;
+      if (Math.random() < Math.min(0.48, (0.08 + bass * 0.42) * fpInt * particleDensity)) {
+        const forceY = (26 + bass * 135) * motionScale;
+        const midDrift = (mid - 0.25) * 140 * (Math.random() < 0.5 ? 1 : -1) * motionScale;
+        const trebleBright = Math.min(1, 0.45 + high * 0.7);
+        const trebleSize = 1.6 + high * 2.8;
+        const pal = albumPalette.length > 0 ? albumPalette : [preset.accentColor, '#ffffff'];
+        this.pushParticle({
+          x: cx + (Math.random() - 0.5) * Math.min(this.width * 0.76, 820),
+          y: cy + 45 + (Math.random() - 0.5) * 40,
+          vx: midDrift,
+          vy: -forceY,
+          size: trebleSize,
+          alpha: trebleBright,
+          life: 0,
+          maxLife: 0.9 + Math.random() * 0.85,
+          color: high > 0.35 && Math.random() < 0.4 ? '#ffffff' : pal[Math.floor(Math.random() * pal.length)],
+          kind: high > 0.35 ? 'star' : 'firefly',
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+
+    // 5. Visualizer Renderer (11 styles including Radial Spectrum 32-64 FFT!)
     this.drawVisualizer(
       ctx,
       scene.visualizerStyle,
@@ -575,10 +715,35 @@ export class OverlayVfxCanvas {
       bass,
       mid,
       high,
+      audio.bands || [],
       nowMs,
-      dt,
+      dt * motionScale,
       interludeBoost,
     );
+
+    // 5b. Motion Trails
+    if (this.trails.length > 0 && scene.fxMotionTrails && !scene.motionReduction) {
+      ctx.save();
+      for (let i = this.trails.length - 1; i >= 0; i--) {
+        const tr = this.trails[i];
+        tr.life += dt;
+        if (tr.life >= tr.maxLife) {
+          this.trails.splice(i, 1);
+          continue;
+        }
+        tr.x += tr.vx * dt;
+        tr.y += tr.vy * dt;
+        const fade = 1 - tr.life / tr.maxLife;
+        const a = tr.alpha * fade * scene.fxMotionTrailsIntensity;
+        const grad = ctx.createLinearGradient(tr.x - tr.width * 0.5, tr.y, tr.x + tr.width * 0.5, tr.y);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(0.5, this.withAlpha(tr.color, a));
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(tr.x - tr.width * 0.5, tr.y - 3, tr.width, 6);
+      }
+      ctx.restore();
+    }
 
     // 6. Shockwaves
     if (this.shockwaves.length > 0) {
@@ -703,6 +868,7 @@ export class OverlayVfxCanvas {
     bass: number,
     mid: number,
     high: number,
+    bands: number[],
     nowMs: number,
     dt: number,
     interludeBoost: number,
@@ -715,6 +881,9 @@ export class OverlayVfxCanvas {
         return;
       case 'halo':
         this.drawCircularHalo(ctx, cx, cy, preset, bass, mid, high, nowMs, dt, interludeBoost);
+        return;
+      case 'radialSpectrum':
+        this.drawRadialSpectrum(ctx, cx, cy, preset, bass, mid, high, bands, nowMs, dt, interludeBoost);
         return;
       case 'aurora':
         this.drawAuroraWave(ctx, cx, this.height - 46, preset, bass, mid, high, dt, interludeBoost);
@@ -738,6 +907,101 @@ export class OverlayVfxCanvas {
       default:
         this.drawSilkWave(ctx, cx, this.height - 34, preset, bass, mid, high, dt, interludeBoost);
     }
+  }
+
+  /** P1: Gradient Flow — slow drifting 3-5 color album palette wash behind lyrics */
+  private drawGradientFlow(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    preset: ThemePreset,
+    palette: string[],
+    dt: number,
+    intensity: number,
+    bass: number,
+  ) {
+    this.gradientPhase += dt * 0.45;
+    const colors =
+      palette.length >= 3
+        ? palette
+        : [preset.accentColor, '#38BDF8', '#A855F7', preset.primaryColor];
+    const spanW = Math.min(this.width * 0.72, 740);
+    const spanH = Math.min(this.height * 0.42, 130);
+    const shiftX = Math.sin(this.gradientPhase) * 65;
+    const alpha = Math.min(0.24, (0.1 + bass * 0.12) * intensity);
+
+    const grad = ctx.createLinearGradient(cx - spanW * 0.5 + shiftX, cy, cx + spanW * 0.5 + shiftX, cy);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.22, this.withAlpha(colors[0], alpha));
+    grad.addColorStop(0.5, this.withAlpha(colors[1 % colors.length], alpha * 1.15));
+    grad.addColorStop(0.78, this.withAlpha(colors[2 % colors.length], alpha));
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+    ctx.save();
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, spanW * 0.55, spanH * (0.88 + bass * 0.18), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** P1: Radial Spectrum — 32..64 FFT frequency band ring driven directly by Rust FFT bands */
+  private drawRadialSpectrum(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    preset: ThemePreset,
+    bass: number,
+    mid: number,
+    high: number,
+    bands: number[],
+    nowMs: number,
+    dt: number,
+    interludeBoost: number,
+  ) {
+    const count = this.radialBands; // 32 (Low), 48 (Balanced/High), 64 (Ultra)
+    const baseR = Math.min(this.height * 0.33, 108) * (1 + bass * 0.1 + interludeBoost * 0.05);
+    const maxLen = 40 * (1 + interludeBoost * 0.2);
+    const t = nowMs * 0.003;
+    this.wavePhase += dt * 0.35;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    const half = count / 2;
+    for (let i = 0; i < count; i++) {
+      const mirror = i < half ? i : count - 1 - i;
+      const norm = mirror / Math.max(1, half - 1);
+      let rawVal = 0;
+      if (bands.length > 0) {
+        const bIdx = Math.min(bands.length - 1, Math.floor(norm * bands.length));
+        rawVal = bands[bIdx] || 0;
+      } else {
+        const band = norm < 0.33 ? bass : norm < 0.7 ? mid : high;
+        rawVal = band * (0.65 + 0.35 * Math.sin(t * 2.2 + mirror * 0.45));
+      }
+      const sm = rawVal > this.radialSmoothed[i] ? 0.55 : 0.24;
+      this.radialSmoothed[i] = this.radialSmoothed[i] * (1 - sm) + Math.min(1, rawVal) * sm;
+
+      const len = 3 + this.radialSmoothed[i] * maxLen;
+      const angle = (Math.PI * 2 * i) / count - Math.PI * 0.5 + this.wavePhase * 0.15;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      const x0 = cx + cosA * baseR;
+      const y0 = cy + sinA * baseR;
+      const x1 = cx + cosA * (baseR + len);
+      const y1 = cy + sinA * (baseR + len);
+
+      ctx.strokeStyle = this.withAlpha(
+        this.radialSmoothed[i] > 0.68 ? '#ffffff' : preset.accentColor,
+        Math.min(0.88, 0.25 + this.radialSmoothed[i] * 0.72),
+      );
+      ctx.lineWidth = count >= 64 ? 1.8 : 2.3;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawHiFiPeakBars(

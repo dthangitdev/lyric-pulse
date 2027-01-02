@@ -62,6 +62,7 @@ function createInitialBrowserState(): FullStatePayload {
     statusMessage: 'Browser Preview Mode — đang chạy Demo Showcase với dữ liệu đồng bộ.',
     albumArtDataUrl: null,
     albumAccentColor: null,
+    albumPalette: ['#F59E0B', '#38BDF8', '#A855F7', '#F43F5E'],
   };
 }
 
@@ -326,8 +327,8 @@ export const bridge = {
       });
     }
     return {
-      currentVersion: '0.6.0',
-      latestVersion: '0.6.0',
+      currentVersion: '0.7.0',
+      latestVersion: '0.7.0',
       hasUpdate: false,
       releaseNotes: 'Chế độ Browser Preview không kiểm tra cài đặt Windows.',
       releaseUrl: 'https://github.com',

@@ -6,12 +6,19 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 const FFT_SIZE: usize = 2048;
+const NUM_BANDS: usize = 32;
 
 pub struct AudioAnalyzer {
     fft: Arc<dyn rustfft::Fft<f32>>,
     hann: Vec<f32>,
     ring: VecDeque<f32>,
     prev_bass: f32,
+    smooth_bass: f32,
+    smooth_mid: f32,
+    smooth_high: f32,
+    smooth_rms: f32,
+    smooth_bands: Vec<f32>,
+    energy_curve: f32,
     beat_pulse: f32,
     onset_times: VecDeque<Instant>,
     last_onset: Instant,
@@ -33,6 +40,12 @@ impl AudioAnalyzer {
             hann,
             ring: VecDeque::with_capacity(FFT_SIZE * 2),
             prev_bass: 0.0,
+            smooth_bass: 0.0,
+            smooth_mid: 0.0,
+            smooth_high: 0.0,
+            smooth_rms: 0.0,
+            smooth_bands: vec![0.0; NUM_BANDS],
+            energy_curve: 0.15,
             beat_pulse: 0.0,
             onset_times: VecDeque::with_capacity(64),
             last_onset: Instant::now() - Duration::from_secs(1),
@@ -84,32 +97,68 @@ impl AudioAnalyzer {
             }
         }
 
-        let bass = if bass_cnt > 0 {
+        let raw_bass = if bass_cnt > 0 {
             ((bass_sum / bass_cnt as f32) * 3.8).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let mid = if mid_cnt > 0 {
+        let raw_mid = if mid_cnt > 0 {
             ((mid_sum / mid_cnt as f32) * 5.2).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let high = if high_cnt > 0 {
+        let raw_high = if high_cnt > 0 {
             ((high_sum / high_cnt as f32) * 8.5).clamp(0.0, 1.0)
         } else {
             0.0
         };
 
-        // Beat onset detection on bass transient flux
-        let flux = (bass - self.prev_bass).max(0.0);
-        self.prev_bass = self.prev_bass * 0.65 + bass * 0.35;
-        let now = Instant::now();
+        // Compute 32 logarithmically-spaced FFT frequency bands (30 Hz .. 14 kHz) with smoothing
+        let min_f = 30.0f32;
+        let max_f = 14_000.0f32;
+        let ratio = (max_f / min_f).powf(1.0 / NUM_BANDS as f32);
+        let half_fft = FFT_SIZE / 2;
+        for b in 0..NUM_BANDS {
+            let f0 = min_f * ratio.powi(b as i32);
+            let f1 = f0 * ratio;
+            let bin0 = ((f0 / bin_hz).floor() as usize).clamp(1, half_fft - 1);
+            let bin1 = ((f1 / bin_hz).ceil() as usize).clamp(bin0 + 1, half_fft);
+            let mut sum = 0.0f32;
+            for c in &buf[bin0..bin1] {
+                sum += c.norm() / (FFT_SIZE as f32 * 0.25);
+            }
+            let avg = sum / (bin1 - bin0) as f32;
+            let gain = 3.2 + (b as f32 / NUM_BANDS as f32) * 6.5;
+            let val = (avg * gain).clamp(0.0, 1.0);
+            let alpha = if val > self.smooth_bands[b] { 0.55 } else { 0.25 };
+            self.smooth_bands[b] = self.smooth_bands[b] * (1.0 - alpha) + val * alpha;
+        }
 
-        if flux > 0.11 && bass > 0.16 && now.duration_since(self.last_onset) > Duration::from_millis(260) {
+        // Smooth Bass / Mid / High / RMS to eliminate visual jitter
+        let smooth_step = |cur: f32, target: f32| {
+            let a = if target > cur { 0.55 } else { 0.28 };
+            cur * (1.0 - a) + target * a
+        };
+        self.smooth_bass = smooth_step(self.smooth_bass, raw_bass);
+        self.smooth_mid = smooth_step(self.smooth_mid, raw_mid);
+        self.smooth_high = smooth_step(self.smooth_high, raw_high);
+        self.smooth_rms = smooth_step(self.smooth_rms, rms);
+
+        // Rolling Energy Curve (~3-4s window)
+        let instant_energy = (self.smooth_rms * 0.7 + self.smooth_bass * 0.5).clamp(0.0, 1.0);
+        self.energy_curve = self.energy_curve * 0.96 + instant_energy * 0.04;
+
+        // Beat onset detection on bass transient flux
+        let flux = (raw_bass - self.prev_bass).max(0.0);
+        self.prev_bass = self.prev_bass * 0.65 + raw_bass * 0.35;
+        let now = Instant::now();
+        let mut beat_detected = false;
+
+        if flux > 0.11 && raw_bass > 0.16 && now.duration_since(self.last_onset) > Duration::from_millis(260) {
+            beat_detected = true;
             self.beat_pulse = (flux * 4.5).clamp(0.45, 1.0);
             self.last_onset = now;
             self.onset_times.push_back(now);
-            // Keep last 12 seconds of beats
             while let Some(&front) = self.onset_times.front() {
                 if now.duration_since(front) > Duration::from_secs(12) {
                     self.onset_times.pop_front();
@@ -146,15 +195,31 @@ impl AudioAnalyzer {
             self.beat_pulse *= 0.84;
         }
 
+        // Beat Grid: estimate phase [0..1] and ms until next beat from smoothed BPM & last onset
+        let (beat_phase, next_beat_in_ms) = if self.smoothed_bpm > 40.0 {
+            let beat_period_ms = 60_000.0 / self.smoothed_bpm;
+            let elapsed_ms = now.duration_since(self.last_onset).as_secs_f32() * 1000.0;
+            let pos = elapsed_ms % beat_period_ms;
+            let phase = (pos / beat_period_ms).clamp(0.0, 1.0);
+            (phase, (beat_period_ms - pos).max(0.0))
+        } else {
+            (0.0, 0.0)
+        };
+
         let mut metrics = AudioMetrics {
-            bass,
-            mid,
-            high,
-            rms,
+            bass: self.smooth_bass,
+            mid: self.smooth_mid,
+            high: self.smooth_high,
+            rms: self.smooth_rms,
             beat_pulse: self.beat_pulse,
             bpm: self.smoothed_bpm,
             active: true,
             suggested_preset: None,
+            beat_detected,
+            beat_phase,
+            next_beat_in_ms,
+            energy_curve: self.energy_curve,
+            bands: self.smooth_bands.clone(),
         };
         metrics.suggested_preset = classify_from_audio(&metrics).map(|g| g.preset_id);
         Some(metrics)
@@ -268,6 +333,11 @@ mod win32_wasapi {
                         guard.high *= 0.85;
                         guard.rms *= 0.85;
                         guard.beat_pulse *= 0.82;
+                        guard.beat_detected = false;
+                        guard.energy_curve *= 0.94;
+                        for b in &mut guard.bands {
+                            *b *= 0.82;
+                        }
                         guard.active = true;
                     }
                     continue;
@@ -340,6 +410,8 @@ mod tests {
             .collect();
         let m = analyzer.push_mono_samples(&samples, sr).unwrap();
         assert!(m.bass > m.high * 2.0);
-        assert!(m.rms > 0.2);
+        assert!(m.rms > 0.1);
+        assert_eq!(m.bands.len(), NUM_BANDS);
+        assert!(m.bands[1] > m.bands[NUM_BANDS - 1]);
     }
 }

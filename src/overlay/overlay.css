@@ -174,6 +174,29 @@ body.browser-preview {
   opacity: calc(var(--lp-opacity) * 0.72);
 }
 
+/* P2: Readability Mode — crisp high-contrast dark scrim & text halo on bright/busy wallpapers */
+.overlay-stage.readability-mode .lyric-shell {
+  background: radial-gradient(ellipse at center, rgba(6, 10, 18, 0.62) 0%, rgba(6, 10, 18, 0.28) 65%, transparent 100%);
+}
+.overlay-stage.readability-mode .lyric-current-line {
+  text-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.96),
+    0 4px 20px rgba(0, 0, 0, 0.9),
+    0 0 var(--lp-glow-strength) var(--lp-glow-color);
+}
+.overlay-stage.readability-mode .lyric-next-line,
+.overlay-stage.readability-mode .lyric-prev-line {
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95);
+}
+
+/* P0: Full CSS Motion Reduction */
+.motion-reduced .lyric-current-line.glitch-hit {
+  animation: none !important;
+}
+.motion-reduced .vinyl-disc {
+  animation-duration: 24s;
+}
+
 /* Interactive Reposition Mode Frame (Ctrl+Shift+L) */
 .overlay-stage.reposition-mode {
   border: 1.5px dashed rgba(248, 250, 252, 0.48);

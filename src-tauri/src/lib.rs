@@ -41,6 +41,7 @@ struct InnerState {
     status_message: String,
     album_art_data_url: Option<String>,
     album_accent_color: Option<String>,
+    album_palette: Vec<String>,
     active_fetch_seq: u64,
 }
 
@@ -80,6 +81,7 @@ impl InnerState {
             status_message: self.status_message.clone(),
             album_art_data_url: self.album_art_data_url.clone(),
             album_accent_color: self.album_accent_color.clone(),
+            album_palette: self.album_palette.clone(),
         }
     }
 }
@@ -491,6 +493,7 @@ fn apply_demo_snapshot(
         guard.status_message = status_message;
         guard.album_art_data_url = None;
         guard.album_accent_color = None;
+        guard.album_palette.clear();
         let _ = guard.store.save_config(&guard.config);
         guard.snapshot_payload()
     };
@@ -886,6 +889,7 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                     g.track = Some(snap.clone());
                     g.album_art_data_url = None;
                     g.album_accent_color = None;
+                    g.album_palette.clear();
 
                     let cached_entry = g.store.get(&snap.track_key).cloned();
                     g.track_offset_ms = cached_entry.as_ref().map(|e| e.offset_ms).unwrap_or(0);
@@ -957,7 +961,7 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                             .await
                             .ok()
                             .flatten();
-                        if let Some((art_url, accent_hex)) = visuals {
+                        if let Some((art_url, accent_hex, palette)) = visuals {
                             let payload_opt = {
                                 let Ok(mut g) = shared_art.inner.lock() else {
                                     return;
@@ -967,6 +971,7 @@ fn spawn_background_loops(app: AppHandle, shared: Arc<SharedState>) {
                                 }
                                 g.album_art_data_url = Some(art_url);
                                 g.album_accent_color = Some(accent_hex);
+                                g.album_palette = palette;
                                 Some(g.snapshot_payload())
                             };
                             if let Some(p) = payload_opt {
@@ -1127,6 +1132,7 @@ pub fn run() {
             status_message: "Đang lắng nghe Windows Media Session (Spotify, YouTube, trình phát nhạc)...".to_string(),
             album_art_data_url: None,
             album_accent_color: None,
+            album_palette: Vec::new(),
             active_fetch_seq: 0,
         }),
         audio_metrics,

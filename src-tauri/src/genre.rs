@@ -373,7 +373,7 @@ mod tests {
             beat_pulse: 0.8,
             bpm: 128.0,
             active: true,
-            suggested_preset: None,
+            ..AudioMetrics::default()
         })
         .unwrap();
         assert_eq!(edm.preset_id, "edm-electronic");
@@ -386,7 +386,7 @@ mod tests {
             beat_pulse: 0.7,
             bpm: 92.0,
             active: true,
-            suggested_preset: None,
+            ..AudioMetrics::default()
         })
         .unwrap();
         assert_eq!(rap.preset_id, "rap-hiphop");

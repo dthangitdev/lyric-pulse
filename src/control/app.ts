@@ -30,6 +30,8 @@ export class ControlApp {
   private updateResult: UpdateCheckResult | null = null;
   private updateError: string | null = null;
   private previewLyricId: string | null = null;
+  private previewSceneId: string | null = null;
+  private sceneImportFeedback: { ok: boolean; text: string } | null = null;
   private lastPerf: PerfMetrics | null = null;
   private lastProcStats: ProcessStats | null = null;
   private procStatsTimer: number | null = null;
@@ -111,7 +113,7 @@ export class ControlApp {
           this.state.config.adaptiveAlbumColor && this.state.albumAccentColor
             ? { ...preset, accentColor: this.state.albumAccentColor }
             : preset;
-        const scene = resolveVfxScene(this.state.config, this.state.activePresetId);
+        const scene = resolveVfxScene(this.state.config, this.state.activePresetId, this.previewSceneId);
         const audio = this.previewAudio.active
           ? this.previewAudio
           : synthesizeDemoAudio(112, 0.72, now / 1000);
@@ -123,6 +125,7 @@ export class ControlApp {
           0,
           scene,
           this.state.config.particleDensity ?? 1.0,
+          this.state.albumPalette || [],
         );
         // Animate active word highlight in preview box
         const previewWords = this.root.querySelectorAll<HTMLElement>('.fx-preview-word');
@@ -146,6 +149,10 @@ export class ControlApp {
     if (this.procStatsTimer !== null) {
       window.clearInterval(this.procStatsTimer);
       this.procStatsTimer = null;
+    }
+    if (this.previewVfx) {
+      this.previewVfx.destroy();
+      this.previewVfx = null;
     }
   }
 
@@ -223,6 +230,12 @@ export class ControlApp {
       };
     }
 
+    // P0: Always destroy previous Live Preview Canvas before replacing DOM to prevent listener leaks
+    if (this.previewVfx) {
+      this.previewVfx.destroy();
+      this.previewVfx = null;
+    }
+
     this.root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -266,7 +279,7 @@ export class ControlApp {
               Trực tiếp & Đồng bộ
             </button>
             <button class="tab-btn ${this.activeTab === 'fx' ? 'active' : ''}" data-tab="fx">
-              Hiệu ứng v0.6
+              Hiệu ứng v0.7
             </button>
             <button class="tab-btn ${this.activeTab === 'layout' ? 'active' : ''}" data-tab="layout">
               Lớp phủ & Hệ thống
@@ -564,9 +577,10 @@ export class ControlApp {
 
   private renderFxTab(s: FullStatePayload): string {
     const c = s.config;
-    const resolved = resolveVfxScene(c, s.activePresetId);
+    const resolved = resolveVfxScene(c, s.activePresetId, this.previewSceneId);
     const preset = s.presets.find((p) => p.id === s.activePresetId) || DEFAULT_PRESETS[5];
     const accent = c.adaptiveAlbumColor && s.albumAccentColor ? s.albumAccentColor : preset.accentColor;
+    const palette = s.albumPalette && s.albumPalette.length > 0 ? s.albumPalette : [accent];
 
     const textEffects = [
       { id: 'auto', label: 'Auto (Theo Scene)' },
@@ -591,6 +605,7 @@ export class ControlApp {
 
     const visualizers = [
       { id: 'auto', label: 'Auto' },
+      { id: 'radialSpectrum', label: 'Radial Spectrum (32–64 FFT)' },
       { id: 'bars', label: 'Peak Bars' },
       { id: 'silk', label: 'Silk Wave' },
       { id: 'halo', label: 'Circular Halo' },
@@ -609,15 +624,31 @@ export class ControlApp {
       <section class="panel">
         <div class="panel-head">
           <div>
-            <div class="panel-title">Live Preview — Xem thử hiệu ứng tức thì</div>
+            <div class="panel-title">Live Preview — Xem thử Scene & Hiệu ứng</div>
             <div class="panel-sub">
-              Đang áp dụng: <strong>${this.esc(resolved.textEffect)}</strong> • <strong>${this.esc(resolved.lineTransition)}</strong> • <strong>${this.esc(resolved.visualizerStyle)}</strong>
+              ${
+                this.previewSceneId
+                  ? `<strong style="color:#fbbf24;">Đang xem thử Scene:</strong> `
+                  : `Đang áp dụng: `
+              }
+              <strong>${this.esc(resolved.textEffect)}</strong> • <strong>${this.esc(resolved.lineTransition)}</strong> • <strong>${this.esc(resolved.visualizerStyle)}</strong>
             </div>
           </div>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
-            <input id="chk-motion-reduction" type="checkbox" ${c.motionReduction ? 'checked' : ''} />
-            Motion Reduction (Giảm rung/chớp)
-          </label>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="display:inline-flex;align-items:center;gap:4px;" title="Album Color Palette">
+              ${palette
+                .map(
+                  (col) =>
+                    `<span style="width:12px;height:12px;border-radius:50%;background:${this.esc(col)};border:1px solid rgba(255,255,255,0.35);display:inline-block;"></span>`,
+                )
+                .join('')}
+            </span>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
+              <input id="chk-motion-reduction" type="checkbox" ${c.motionReduction ? 'checked' : ''} />
+              Motion Reduction
+            </label>
+            <button id="btn-reset-scene" class="btn btn-sm btn-ghost">Đặt lại mặc định</button>
+          </div>
         </div>
 
         <div class="fx-preview-stage ${c.glassBackdrop ? 'glass' : ''}" style="--pv-accent:${this.esc(accent)};">
@@ -631,13 +662,28 @@ export class ControlApp {
               .join(' ')}
           </div>
         </div>
+        ${
+          this.previewSceneId
+            ? `<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+                <button id="btn-cancel-preview" class="btn btn-sm btn-ghost">Hủy xem thử</button>
+                <button id="btn-apply-preview" class="btn btn-sm btn-primary">Áp dụng Scene đang xem</button>
+              </div>`
+            : ''
+        }
       </section>
 
       <section class="panel">
         <div class="panel-head">
           <div>
-            <div class="panel-title">Scene Mode (Tự phối theo thể loại & Custom Scenes)</div>
-            <div class="panel-sub">Chọn nhanh tổ hợp hiệu ứng theo thể loại hoặc lưu tổ hợp riêng của bạn</div>
+            <div class="panel-title">Scene Mode & Import / Export JSON</div>
+            <div class="panel-sub">Click để áp dụng, bấm 👁 để xem thử trước khi áp dụng, hoặc Xuất/Nhập Custom Scene bằng JSON</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button id="btn-export-scenes" class="btn btn-sm">Xuất JSON</button>
+            <label class="btn btn-sm" style="cursor:pointer;">
+              Nhập JSON
+              <input id="input-import-scenes" type="file" accept=".json" style="display:none;" />
+            </label>
           </div>
         </div>
 
@@ -645,11 +691,17 @@ export class ControlApp {
           <button class="preset-chip ${(c.sceneMode || 'auto') === 'auto' ? 'selected' : ''}" data-scene-mode="auto">
             Auto (Theo thể loại)
           </button>
+          <button class="preset-chip ${(c.sceneMode || 'auto') === 'custom' ? 'selected' : ''}" data-scene-mode="custom">
+            Custom Mixer
+          </button>
           ${BUILTIN_GENRE_SCENES.map(
             (sc) => `
-              <button class="preset-chip ${(c.sceneMode || 'auto') === sc.id ? 'selected' : ''}" data-scene-mode="${this.esc(sc.id)}">
-                ${this.esc(sc.label)}
-              </button>`,
+              <span style="display:inline-flex;align-items:center;gap:2px;">
+                <button class="preset-chip ${(c.sceneMode || 'auto') === sc.id ? 'selected' : ''}" data-scene-mode="${this.esc(sc.id)}">
+                  ${this.esc(sc.label)}
+                </button>
+                <button class="btn btn-sm btn-ghost" data-preview-scene="${this.esc(sc.id)}" title="Xem thử trước khi áp dụng" style="padding:3px 6px;">👁</button>
+              </span>`,
           ).join('')}
           ${(c.customScenes || [])
             .map(
@@ -658,33 +710,37 @@ export class ControlApp {
                 <button class="preset-chip ${(c.sceneMode || 'auto') === cs.id ? 'selected' : ''}" data-scene-mode="${this.esc(cs.id)}">
                   ★ ${this.esc(cs.name)}
                 </button>
+                <button class="btn btn-sm btn-ghost" data-preview-scene="${this.esc(cs.id)}" title="Xem thử" style="padding:3px 6px;">👁</button>
                 <button class="btn btn-sm btn-ghost" data-del-scene="${this.esc(cs.id)}" title="Xóa Scene" style="padding:3px 7px;">×</button>
               </span>`,
             )
             .join('')}
         </div>
 
-        <div class="search-row" style="margin-bottom:0;">
+        <div class="search-row" style="margin-bottom:${this.sceneImportFeedback ? '8px' : '0'};">
           <input id="input-custom-scene-name" class="input" placeholder="Đặt tên Custom Scene mới (vd: Chill Đêm Khuya)..." />
           <button id="btn-save-custom-scene" class="btn btn-primary" style="white-space:nowrap;">+ Lưu Custom Scene</button>
         </div>
+        ${
+          this.sceneImportFeedback
+            ? `<div class="msg-banner ${this.sceneImportFeedback.ok ? 'ok' : 'err'}">${this.esc(this.sceneImportFeedback.text)}</div>`
+            : ''
+        }
       </section>
 
       <div class="two-col">
         <section class="panel">
           <div class="panel-head">
             <div>
-              <div class="panel-title">Hiệu ứng chữ & Chuyển động câu</div>
-              <div class="panel-sub">8 hiệu ứng chữ & 5 kiểu chuyển câu lyric</div>
+              <div class="panel-title">Hiệu ứng chữ, Chuyển câu & Visualizer</div>
+              <div class="panel-sub">8 hiệu ứng chữ, 5 chuyển câu & 11 Visualizer</div>
             </div>
           </div>
 
           <div class="setting-row">
-            <div>
-              <div class="setting-label">Hiệu ứng chữ (Text Effect)</div>
-            </div>
+            <div><div class="setting-label">Hiệu ứng chữ</div></div>
             <div class="setting-control">
-              <select id="sel-text-effect" class="select" style="width:210px;">
+              <select id="sel-text-effect" class="select" style="width:220px;">
                 ${textEffects
                   .map(
                     (e) =>
@@ -696,11 +752,9 @@ export class ControlApp {
           </div>
 
           <div class="setting-row">
-            <div>
-              <div class="setting-label">Chuyển động giữa câu</div>
-            </div>
+            <div><div class="setting-label">Chuyển động giữa câu</div></div>
             <div class="setting-control">
-              <select id="sel-line-transition" class="select" style="width:210px;">
+              <select id="sel-line-transition" class="select" style="width:220px;">
                 ${transitions
                   .map(
                     (t) =>
@@ -712,11 +766,9 @@ export class ControlApp {
           </div>
 
           <div class="setting-row">
-            <div>
-              <div class="setting-label">Visualizer (10 phong cách)</div>
-            </div>
+            <div><div class="setting-label">Visualizer (11 kiểu)</div></div>
             <div class="setting-control">
-              <select id="sel-visualizer-v6" class="select" style="width:210px;">
+              <select id="sel-visualizer-v6" class="select" style="width:220px;">
                 ${visualizers
                   .map(
                     (v) =>
@@ -726,47 +778,93 @@ export class ControlApp {
               </select>
             </div>
           </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <div>
-              <div class="panel-title">Effect Mixer & Cường độ</div>
-              <div class="panel-sub">Bật/tắt từng lớp hiệu ứng theo âm nhạc</div>
-            </div>
-          </div>
 
           <div class="setting-row">
-            <div>
-              <div class="setting-label">Cường độ tổng (Intensity)</div>
-            </div>
+            <div><div class="setting-label">Cường độ tổng (Intensity)</div></div>
             <div class="setting-control">
               <input id="rng-fx-intensity" class="slider" type="range" min="0" max="1" step="0.05" value="${c.fxIntensity ?? 0.85}" />
               <span class="range-val" id="val-fx-intensity">${Math.round((c.fxIntensity ?? 0.85) * 100)}%</span>
             </div>
           </div>
+        </section>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-top:10px;font-size:13px;">
-            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Effect Mixer v0.7 (Bật/tắt & Cường độ riêng)</div>
+              <div class="panel-sub">Ghi đè trực tiếp từng lớp hiệu ứng âm nhạc & thẩm mỹ</div>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-bottom:10px;font-size:12.5px;border-bottom:1px solid rgba(255,255,255,0.08);">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
               <input id="chk-fx-shockwave" type="checkbox" ${(c.fxShockwave ?? true) ? 'checked' : ''} />
               Beat Shockwave
             </label>
-            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
               <input id="chk-fx-bass-aura" type="checkbox" ${(c.fxBassAura ?? true) ? 'checked' : ''} />
               Bass Aura
             </label>
-            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
               <input id="chk-fx-treble" type="checkbox" ${(c.fxTrebleSparkles ?? true) ? 'checked' : ''} />
               Treble Sparkles
             </label>
-            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
               <input id="chk-fx-beat-drop" type="checkbox" ${(c.fxBeatDrop ?? true) ? 'checked' : ''} />
               Beat Drop Boost
             </label>
-            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
               <input id="chk-fx-energy" type="checkbox" ${(c.fxEnergyCurve ?? true) ? 'checked' : ''} />
-              Energy Curve (4s)
+              Energy Curve
             </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-readability" type="checkbox" ${c.readabilityMode ? 'checked' : ''} />
+              Readability Mode
+            </label>
+          </div>
+
+          <div class="setting-row" style="padding:7px 0;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
+              <input id="chk-fx-grad-flow" type="checkbox" ${(c.fxGradientFlow ?? true) ? 'checked' : ''} />
+              Gradient Flow
+            </label>
+            <div class="setting-control">
+              <input id="rng-fx-grad" class="slider" style="width:110px;" type="range" min="0" max="1" step="0.05" value="${c.fxGradientFlowIntensity ?? 0.75}" />
+              <span class="range-val" id="val-fx-grad">${Math.round((c.fxGradientFlowIntensity ?? 0.75) * 100)}%</span>
+            </div>
+          </div>
+
+          <div class="setting-row" style="padding:7px 0;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
+              <input id="chk-fx-trails" type="checkbox" ${c.fxMotionTrails ? 'checked' : ''} />
+              Motion Trails
+            </label>
+            <div class="setting-control">
+              <input id="rng-fx-trails" class="slider" style="width:110px;" type="range" min="0" max="1" step="0.05" value="${c.fxMotionTrailsIntensity ?? 0.75}" />
+              <span class="range-val" id="val-fx-trails">${Math.round((c.fxMotionTrailsIntensity ?? 0.75) * 100)}%</span>
+            </div>
+          </div>
+
+          <div class="setting-row" style="padding:7px 0;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
+              <input id="chk-fx-spotlight" type="checkbox" ${(c.fxSoftSpotlight ?? true) ? 'checked' : ''} />
+              Soft Spotlight
+            </label>
+            <div class="setting-control">
+              <input id="rng-fx-spot" class="slider" style="width:110px;" type="range" min="0" max="1" step="0.05" value="${c.fxSoftSpotlightIntensity ?? 0.75}" />
+              <span class="range-val" id="val-fx-spot">${Math.round((c.fxSoftSpotlightIntensity ?? 0.75) * 100)}%</span>
+            </div>
+          </div>
+
+          <div class="setting-row" style="padding:7px 0;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
+              <input id="chk-fx-freq-part" type="checkbox" ${(c.fxFreqParticles ?? true) ? 'checked' : ''} />
+              Frequency Particles
+            </label>
+            <div class="setting-control">
+              <input id="rng-fx-freq" class="slider" style="width:110px;" type="range" min="0" max="1" step="0.05" value="${c.fxFreqParticlesIntensity ?? 0.75}" />
+              <span class="range-val" id="val-fx-freq">${Math.round((c.fxFreqParticlesIntensity ?? 0.75) * 100)}%</span>
+            </div>
           </div>
         </section>
       </div>
@@ -1018,6 +1116,10 @@ export class ControlApp {
               <input id="chk-adaptive-fps" type="checkbox" ${(c.adaptiveFps ?? true) ? 'checked' : ''} />
               Adaptive FPS (60/30)
             </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="chk-auto-quality" type="checkbox" ${(c.autoQuality ?? true) ? 'checked' : ''} />
+              Auto Quality
+            </label>
           </div>
         </div>
 
@@ -1047,7 +1149,7 @@ export class ControlApp {
           <div>
             <div class="panel-title">Cập nhật phiên bản (GitHub Releases)</div>
             <div class="panel-sub">
-              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.6.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
+              Phiên bản hiện tại: <strong>v${this.esc(this.updateResult?.currentVersion || '0.7.0')}</strong> — Nhập GitHub repo (vd: <code>username/lyric-pulse</code>) để kiểm tra & tự tải bộ cài đặt mới
             </div>
           </div>
           <button id="btn-check-update" class="btn btn-sm btn-primary" ${this.updateChecking ? 'disabled' : ''}>
@@ -1278,6 +1380,104 @@ export class ControlApp {
       });
     });
 
+    // v0.7 Scene Preview, Reset, Import/Export & Effect Mixer
+    this.root.querySelectorAll<HTMLButtonElement>('[data-preview-scene]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sid = btn.dataset.previewScene!;
+        this.previewSceneId = this.previewSceneId === sid ? null : sid;
+        this.render();
+      });
+    });
+
+    this.root.querySelector('#btn-cancel-preview')?.addEventListener('click', () => {
+      this.previewSceneId = null;
+      this.render();
+    });
+
+    this.root.querySelector('#btn-apply-preview')?.addEventListener('click', () => {
+      if (!this.state || !this.previewSceneId) return;
+      const mode = this.previewSceneId;
+      this.previewSceneId = null;
+      void bridge.updateConfig({
+        ...this.state.config,
+        sceneMode: mode,
+        textEffect: 'auto',
+        lineTransition: 'auto',
+        visualizerStyle: 'auto',
+      });
+    });
+
+    this.root.querySelector('#btn-reset-scene')?.addEventListener('click', () => {
+      if (!this.state) return;
+      this.previewSceneId = null;
+      this.sceneImportFeedback = { ok: true, text: 'Đã khôi phục toàn bộ thiết lập hiệu ứng về mặc định.' };
+      void bridge.updateConfig({
+        ...this.state.config,
+        sceneMode: 'auto',
+        textEffect: 'auto',
+        lineTransition: 'auto',
+        visualizerStyle: 'auto',
+        fxShockwave: true,
+        fxBassAura: true,
+        fxTrebleSparkles: true,
+        fxBeatDrop: true,
+        fxEnergyCurve: true,
+        fxIntensity: 0.85,
+        fxGradientFlow: true,
+        fxGradientFlowIntensity: 0.75,
+        fxMotionTrails: false,
+        fxMotionTrailsIntensity: 0.75,
+        fxSoftSpotlight: true,
+        fxSoftSpotlightIntensity: 0.75,
+        fxFreqParticles: true,
+        fxFreqParticlesIntensity: 0.75,
+        motionReduction: false,
+        readabilityMode: false,
+      });
+    });
+
+    this.root.querySelector('#btn-export-scenes')?.addEventListener('click', () => {
+      if (!this.state) return;
+      const payload = JSON.stringify(this.state.config.customScenes || [], null, 2);
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'lyricpulse-scenes.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      this.sceneImportFeedback = { ok: true, text: 'Đã xuất file lyricpulse-scenes.json.' };
+      this.render();
+    });
+
+    this.root.querySelector<HTMLInputElement>('#input-import-scenes')?.addEventListener('change', (ev) => {
+      const file = (ev.target as HTMLInputElement).files?.[0];
+      if (!file || !this.state) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!this.state) return;
+        try {
+          const parsed = JSON.parse(String(reader.result || '[]'));
+          const arr: CustomScene[] = Array.isArray(parsed) ? parsed : [parsed];
+          const valid = arr.filter((x) => x && typeof x.name === 'string' && typeof x.textEffect === 'string');
+          if (valid.length === 0) throw new Error('File JSON không chứa Custom Scene hợp lệ.');
+          const merged = [
+            ...(this.state.config.customScenes || []),
+            ...valid.map((s, idx) => ({ ...s, id: s.id || `imported-${Date.now()}-${idx}` })),
+          ];
+          this.sceneImportFeedback = { ok: true, text: `Đã nhập ${valid.length} Custom Scene thành công.` };
+          void bridge.updateConfig({ ...this.state.config, customScenes: merged });
+        } catch (err) {
+          this.sceneImportFeedback = {
+            ok: false,
+            text: `Lỗi nhập JSON: ${err instanceof Error ? err.message : String(err)}`,
+          };
+          this.render();
+        }
+      };
+      reader.readAsText(file, 'utf-8');
+    });
+
     // v0.6 Effect Mixer, Scene Mode & Custom Scenes
     this.root.querySelectorAll<HTMLButtonElement>('[data-scene-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1342,6 +1542,10 @@ export class ControlApp {
         fxEnergyCurve: resolved.fxEnergyCurve,
         fxIntensity: resolved.fxIntensity,
         glassBackdrop: this.state.config.glassBackdrop,
+        fxGradientFlow: resolved.fxGradientFlow,
+        fxMotionTrails: resolved.fxMotionTrails,
+        fxSoftSpotlight: resolved.fxSoftSpotlight,
+        fxFreqParticles: resolved.fxFreqParticles,
       };
       const nextScenes = [...(this.state.config.customScenes || []), newScene];
       void bridge.updateConfig({
@@ -1383,6 +1587,12 @@ export class ControlApp {
         | 'fxTrebleSparkles'
         | 'fxBeatDrop'
         | 'fxEnergyCurve'
+        | 'fxGradientFlow'
+        | 'fxMotionTrails'
+        | 'fxSoftSpotlight'
+        | 'fxFreqParticles'
+        | 'readabilityMode'
+        | 'autoQuality'
         | 'motionReduction',
     ) => {
       this.root.querySelector<HTMLInputElement>(id)?.addEventListener('change', (ev) => {
@@ -1398,6 +1608,12 @@ export class ControlApp {
     bindFxCheck('#chk-fx-treble', 'fxTrebleSparkles');
     bindFxCheck('#chk-fx-beat-drop', 'fxBeatDrop');
     bindFxCheck('#chk-fx-energy', 'fxEnergyCurve');
+    bindFxCheck('#chk-fx-grad-flow', 'fxGradientFlow');
+    bindFxCheck('#chk-fx-trails', 'fxMotionTrails');
+    bindFxCheck('#chk-fx-spotlight', 'fxSoftSpotlight');
+    bindFxCheck('#chk-fx-freq-part', 'fxFreqParticles');
+    bindFxCheck('#chk-readability', 'readabilityMode');
+    bindFxCheck('#chk-auto-quality', 'autoQuality');
     bindFxCheck('#chk-motion-reduction', 'motionReduction');
 
     // VFX Studio controls
@@ -1489,7 +1705,16 @@ export class ControlApp {
     const bindRange = (
       id: string,
       valId: string,
-      key: 'scale' | 'opacity' | 'beatReactivity' | 'particleDensity' | 'fxIntensity',
+      key:
+        | 'scale'
+        | 'opacity'
+        | 'beatReactivity'
+        | 'particleDensity'
+        | 'fxIntensity'
+        | 'fxGradientFlowIntensity'
+        | 'fxMotionTrailsIntensity'
+        | 'fxSoftSpotlightIntensity'
+        | 'fxFreqParticlesIntensity',
     ) => {
       const el = this.root.querySelector<HTMLInputElement>(id);
       const valEl = this.root.querySelector<HTMLElement>(valId);
@@ -1507,6 +1732,10 @@ export class ControlApp {
     bindRange('#rng-beat', '#val-beat', 'beatReactivity');
     bindRange('#rng-particles', '#val-particles', 'particleDensity');
     bindRange('#rng-fx-intensity', '#val-fx-intensity', 'fxIntensity');
+    bindRange('#rng-fx-grad', '#val-fx-grad', 'fxGradientFlowIntensity');
+    bindRange('#rng-fx-trails', '#val-fx-trails', 'fxMotionTrailsIntensity');
+    bindRange('#rng-fx-spot', '#val-fx-spot', 'fxSoftSpotlightIntensity');
+    bindRange('#rng-fx-freq', '#val-fx-freq', 'fxFreqParticlesIntensity');
 
     this.root.querySelector<HTMLInputElement>('#chk-next-line')?.addEventListener('change', (ev) => {
       if (!this.state) return;

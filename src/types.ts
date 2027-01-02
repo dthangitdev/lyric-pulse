@@ -44,6 +44,11 @@ export interface AudioMetrics {
   bpm: number;
   active: boolean;
   suggestedPreset: string | null;
+  beatDetected?: boolean;
+  beatPhase?: number;
+  nextBeatInMs?: number;
+  energyCurve?: number;
+  bands?: number[];
 }
 
 export type PlacementMode = 'desktopLayer' | 'alwaysOnTop';
@@ -53,6 +58,7 @@ export type VisualizerStyle =
   | 'bars'
   | 'silk'
   | 'halo'
+  | 'radialSpectrum'
   | 'aurora'
   | 'orbitRings'
   | 'spectrumRibbon'
@@ -93,6 +99,10 @@ export interface CustomScene {
   fxEnergyCurve: boolean;
   fxIntensity: number;
   glassBackdrop: boolean;
+  fxGradientFlow?: boolean;
+  fxMotionTrails?: boolean;
+  fxSoftSpotlight?: boolean;
+  fxFreqParticles?: boolean;
 }
 
 export interface PerfMetrics {
@@ -157,6 +167,16 @@ export interface AppConfig {
   fxBeatDrop: boolean;
   fxEnergyCurve: boolean;
   fxIntensity: number;
+  fxGradientFlow: boolean;
+  fxGradientFlowIntensity: number;
+  fxMotionTrails: boolean;
+  fxMotionTrailsIntensity: number;
+  fxSoftSpotlight: boolean;
+  fxSoftSpotlightIntensity: number;
+  fxFreqParticles: boolean;
+  fxFreqParticlesIntensity: number;
+  autoQuality: boolean;
+  readabilityMode: boolean;
   motionReduction: boolean;
   customScenes: CustomScene[];
   demoMode: boolean;
@@ -213,6 +233,7 @@ export interface FullStatePayload {
   statusMessage: string;
   albumArtDataUrl: string | null;
   albumAccentColor: string | null;
+  albumPalette?: string[];
 }
 
 export interface LyricWord {

@@ -54,6 +54,16 @@ pub struct AudioMetrics {
     pub bpm: f32,
     pub active: bool,
     pub suggested_preset: Option<String>,
+    #[serde(default)]
+    pub beat_detected: bool,
+    #[serde(default)]
+    pub beat_phase: f32,
+    #[serde(default)]
+    pub next_beat_in_ms: f32,
+    #[serde(default)]
+    pub energy_curve: f32,
+    #[serde(default)]
+    pub bands: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -125,6 +135,10 @@ fn default_intensity() -> f32 {
     0.85
 }
 
+fn default_sub_intensity() -> f32 {
+    0.75
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomScene {
@@ -140,6 +154,14 @@ pub struct CustomScene {
     pub fx_energy_curve: bool,
     pub fx_intensity: f32,
     pub glass_backdrop: bool,
+    #[serde(default)]
+    pub fx_gradient_flow: bool,
+    #[serde(default)]
+    pub fx_motion_trails: bool,
+    #[serde(default)]
+    pub fx_soft_spotlight: bool,
+    #[serde(default)]
+    pub fx_freq_particles: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,6 +225,26 @@ pub struct AppConfig {
     pub fx_energy_curve: bool,
     #[serde(default = "default_intensity")]
     pub fx_intensity: f32,
+    #[serde(default = "default_true")]
+    pub fx_gradient_flow: bool,
+    #[serde(default = "default_sub_intensity")]
+    pub fx_gradient_flow_intensity: f32,
+    #[serde(default)]
+    pub fx_motion_trails: bool,
+    #[serde(default = "default_sub_intensity")]
+    pub fx_motion_trails_intensity: f32,
+    #[serde(default = "default_true")]
+    pub fx_soft_spotlight: bool,
+    #[serde(default = "default_sub_intensity")]
+    pub fx_soft_spotlight_intensity: f32,
+    #[serde(default = "default_true")]
+    pub fx_freq_particles: bool,
+    #[serde(default = "default_sub_intensity")]
+    pub fx_freq_particles_intensity: f32,
+    #[serde(default = "default_true")]
+    pub auto_quality: bool,
+    #[serde(default)]
+    pub readability_mode: bool,
     #[serde(default)]
     pub motion_reduction: bool,
     #[serde(default)]
@@ -253,6 +295,16 @@ impl Default for AppConfig {
             fx_beat_drop: true,
             fx_energy_curve: true,
             fx_intensity: default_intensity(),
+            fx_gradient_flow: true,
+            fx_gradient_flow_intensity: default_sub_intensity(),
+            fx_motion_trails: false,
+            fx_motion_trails_intensity: default_sub_intensity(),
+            fx_soft_spotlight: true,
+            fx_soft_spotlight_intensity: default_sub_intensity(),
+            fx_freq_particles: true,
+            fx_freq_particles_intensity: default_sub_intensity(),
+            auto_quality: true,
+            readability_mode: false,
             motion_reduction: false,
             custom_scenes: Vec::new(),
             demo_mode: false,
@@ -324,6 +376,8 @@ pub struct FullStatePayload {
     pub status_message: String,
     pub album_art_data_url: Option<String>,
     pub album_accent_color: Option<String>,
+    #[serde(default)]
+    pub album_palette: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
